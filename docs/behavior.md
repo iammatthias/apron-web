@@ -47,42 +47,104 @@ this optional endpoint retain ordinary reconnect behavior.
 The first reconnect after a connection that stayed up goes within a quarter
 second, spread at random so a server's clients don't all come back at once;
 repeated failures back off from 1 s to about one attempt per minute with jitter.
+A connection stayed up once it was signed in for 30 seconds, by the clock: one
+that closes after that starts the backoff over though the page ran no timer
+meanwhile (a phone's, frozen once the app is put away), so short visits don't
+add up to a wait on coming back.
 Where the server pings (§1), a tab shown again after 10 seconds or more away,
 or a network that comes back, checks at once that its socket still answers:
 one ping, and a socket that hears nothing back (a `pong`, or any other frame)
 within 5 seconds is replaced as if it had closed, rather than looking connected
-for up to a whole ping interval after a laptop slept. For 3 minutes after a
-check replaced a socket, the next waits 30 seconds instead, so a slow network
-that outlasts 5 seconds isn't met with one new connection after another.
-Back after a minute or more away, or with the network back, a check that
-hears nothing within 2 seconds also opens a second connection beside the
-first, which sends nothing (none within 3 minutes of a socket replaced for
-staying quiet, so a flaky network has one connection at a time): if the first
-answers, the second closes unused; if the second's greeting arrives first (a
-whole handshake before one ping's answer), the first is gone, and the second
-takes over at once with its handshake already done, as it does when the check
-runs out (the client then running, shown and online, with no wait or hold
-from the server, which also keep any from opening). A new connection gets 10 seconds to open and bring the server's
-`server` frame, or it is dropped as if it had failed and the next tried
-(browsers put no limit on a handshake, and one sent into a network that went
-away waits out the system's connect timeout, a minute or more, showing
-**Still trying to reconnect…** all the while); for 3 minutes after one was
-dropped for staying quiet, the next gets 30 seconds. One still opening when
-the network comes back, or when the page is shown again after its 10 seconds
+for up to a whole ping interval after a laptop slept. A new connection is
+waited on the same way: it gets 10 seconds to open and bring the server's
+`server` frame, or it is dropped as if it had failed (browsers put no limit on
+a handshake, and one sent into a network that went away waits out the system's
+connect timeout, a minute or more).
+A wait that follows the page coming back races the socket after 2 seconds:
+with nothing heard by then, a second connection opens beside the first, which
+sends nothing. A check always follows a return; a new connection is raced when
+it starts opening within 30 seconds of the page's start, of its being shown
+again, or of the network's return, which is when a handshake goes out before
+a phone's network is ready. One that opens at any other time (the server
+restarted, and every client is back at once) is slow because the server is,
+and gets no second connection to add to that. If the first is
+heard from, the second closes unused; if the second's greeting arrives first
+(a whole handshake before one ping's answer, or before the greeting of a
+handshake begun 2 seconds sooner), the first is gone or going nowhere, and the
+second takes over at once with its handshake already done. From a connection
+whose handshake is still under way it takes over as that same connection,
+since nothing can have been said on the first: what was asked meanwhile (a
+message sent on the way back) goes out on it, and nothing shows a drop. From
+any other (one checked, or one that opened and was never greeted), the first
+ends as if it had closed, and the second is the next connection. It takes over
+only with the client running, shown and online, and no wait or hold from the
+server, which also keep any from opening: greeted where it may not, it closes
+unused and the first is waited on as before. So a socket
+that died while a phone's app was away, or a handshake sent before its network
+was back, costs about 2 seconds and a handshake, not the whole wait.
+A check races at once, its second connection opening with the ping, where
+the socket has gone four ping intervals with nothing heard on it (its pongs
+stopped, as a page frozen in the background stops pinging): past where a
+server closes a connection that stopped (server.apron.chat after 150 seconds,
+with pings every 45), so it is gone. Sooner than that it may well be alive, and
+gets the usual 2 seconds, as does a tab whose timers ran while it was hidden,
+which heard its pongs meanwhile. The browser moving to another kind of network
+(Chrome on Android says when wifi gives way to cellular, which fires no
+`online`) checks the socket, with the usual 2 seconds, even on a page shown
+all along: one on a network that is still up (as cellular is kept a while
+when wifi takes over) answers within them and is kept. A connection still
+opening is left to its own wait, so a network flapping between kinds doesn't
+start one after another, and going offline and back (to and from no network)
+is left to `online`, which the browser fires with it.
+When the browser tells of the first connection's close only once the page runs
+again, with the second already opening, the second carries on as the next,
+rather than a third opening after the backoff.
+When the wait runs out, a check's second connection, still opening or open,
+carries on as the next where one may take over (the socket died; no handshake
+failed). A new connection that
+runs out its wait, or fails, takes its second with it: the handshake failed,
+and the usual question to the server and backoff follow, so handshakes going
+nowhere one after another still back off to about one a minute.
+For 3 minutes after a socket outlasted its wait, the network may only be slow:
+the next check, and the next connection opening, get 30 seconds, and where
+they are raced the second connection opens only once the usual wait (5
+seconds, 10 seconds) is over, so a slow network is met with one more
+connection, not one after another. One still opening when
+the network comes back, or when the page is shown again after its wait
 ran out while hidden, is replaced at once, the next connection opening then
 rather than after the backoff; the network back between attempts also
 connects at once, and starts the backoff over. An explicit server retry window takes precedence, including a
 `retry_after` error about the connection as a whole (`data.retry_after`
 seconds); after such a `denied` error the client stops reconnecting, shows
-**Signed out** with the server's message, and waits for **Sign in**.
+**Signed out**, and waits for **Sign in**; the server's message follows only
+where Sign in can't take the user back (such as a server that no longer signs
+in the way they used, which says how to sign in instead).
+One window or tab of a browser connects to a server at a time
+(`src/lib/ui/server-claim.ts`): the one most recently shown with its client
+running holds a Web Lock named for the server, taken from any other window with
+`steal`. The window it was taken from stops its client and shows, in place of
+the app, "Apron is open in another window" ("Only one window at a time
+connects to <server> in this browser. Do you want to use Apron in this
+window?") with **Use here**, which takes the server back and connects again;
+the other window then steps aside in its turn. A window that steps aside (or is disconnected from the server pane) also lets go of writing the server's kept history, so the window connected writes it. A window frozen in the
+background learns of it once it runs again. A hidden window takes nothing
+until it is shown, so tabs the browser restores in the background don't take
+the server from the one in front; one already connected keeps it while
+hidden. The browser lets go of a closed, crashed or discarded window's lock by
+itself. Windows on different servers don't affect each other, a window
+disconnected from the server pane holds nothing, and without Web Locks (an
+insecure origin) every window connects as before. This keeps a browser to one
+of the account's connections, which servers limit (server.apron.chat: 5, past
+which a sign-in closes the account's oldest).
 When a newer version of the client is deployed (SvelteKit's version poll every
 5 minutes, at once on coming back after 5 minutes or more away, or a lazily
 loaded file that failed to load, when the check then finds a newer deploy), a
-notice at the top offers **Reload** or **Later**; it never reloads by itself.
+notice at the top, **New client update**, offers **Reload** and a ×; it never reloads by itself.
 A file that failed to load for a dropped connection instead shows a toast
-saying so, and the next click on what needed it tries again. Drafts live only in memory, so while
-any room or thread has unsent text or files it adds that reloading clears your
-unsent message.
+saying so, and the next click on what needed it tries again. Drafts' text is kept
+on this device unless history isn't, but staged files live only in memory, so
+while any room or thread has unsent files (or text, where drafts aren't kept) it
+adds that reloading clears your unsent message.
 
 A reload, or opening the app again, picks up where you were. With a session
 saved on this device (a passkey or email account; a guest's isn't kept), the
@@ -108,20 +170,23 @@ the gap under the last message, says so ("Checking for new messages…", or repl
 thread). It takes no space, so the timeline doesn't move as it comes and goes,
 and it shows only once a check has taken 400ms, then for at least 600ms and
 until 300ms after the check ends, so a quick check shows nothing and a slow one,
-also one that comes in steps, doesn't flicker. A short drop of the connection
-uses the same pill, saying "Reconnecting…" until the connection is back and then
-that it's checking, so the way back reads as one quiet line, with everything
-kept on screen; a longer drop, or one that needs you, gets the status banner
-instead. The way back shows no pill at all for its first 1.5 seconds, counted
+also one that comes in steps, doesn't flicker. It shows only once there is a
+connection to check over: while the connection is down, the line under your
+name in the account bar says "Reconnecting…" instead, with everything kept on
+screen, and once back the pill says it's checking. A drop that stalls, or one
+that needs you, adds a pill with the status and Try Again, centred on the room
+header's bottom edge as offline's is (on a phone, a row above the header); the
+account bar keeps to "Reconnecting…". Nothing else changes with it: the controls, who you
+are and the history this device keeps stay as they were, as offline. The way back says nothing at all for its first 1.5 seconds, counted
 from when the client starts trying again where you can see it: the drop, or,
 for a tab hidden meanwhile (which waits to reconnect until it's shown), coming
 back to it. Most reconnects are done by then, so they show nothing. A tab
-waiting while hidden shows nothing either, and the banner's "Still trying to
+waiting while hidden shows nothing either, and the pill's "Still trying to
 reconnect…" also counts only from then, never the time the tab was away (hiding
 the tab mid-reconnect stops the count; a browser offline while the tab shows
 still counts). Its **Try Again** shows the new attempt at once. While the server
 has asked the client to wait (`retry_after`, or the connection status's
-`Retry-After`), the banner counts the wait down and Try Again waits with it.
+`Retry-After`), the pill counts the wait down and Try Again waits with it.
 
 The pill is only for the open room or thread, whose newest messages may not be
 shown yet. Once it's current, other rooms still catching up (as after a reload
@@ -132,12 +197,12 @@ loading show as a pill at the top of the timeline, "Loading earlier messages…"
 (or replies), over where the day floats (which steps aside meanwhile); it takes
 no space either.
 
-Through a quiet reconnect the page stays as it was (a guest who only reads
+Through a reconnect the page stays as it was, however long it takes, as offline (a guest who only reads
 keeps reading): the rooms' and member list's + buttons, the Online and Offline headings, the Private section and the
-profile bar's note stay up, and the composer still takes typing, while Send
-waits for the connection. Only your own dot in the profile bar says it: a ring
+profile bar's note stay up, and the composer still takes typing; what is sent
+meanwhile shows in place and waits for the connection, as offline (below). Only the account bar says it: "Reconnecting…" under your name, on the same dimmed ground as offline's, and your own dot a ring
 broken into dashes, its tooltip the connection's state, in place of your status
-until the connection is back. Screen readers hear it as the pill shows it: not
+until the connection is back. Screen readers hear it as the account bar shows it: not
 for those first moments, nor while a hidden tab waits (the status says nothing
 then, rather than "Connected"). A link opened meanwhile waits for the new
 connection's listings before deciding a room or thread isn't there. What was listed before
@@ -145,6 +210,153 @@ the drop stays listed: Other Rooms, Other Threads, and the room's thread cards,
 until the new connection's listings replace them, so the open room shows what
 came meanwhile without waiting on its thread listing again, and an open
 thread's reply count stays while it catches up.
+A room or thread with nothing to show yet, connected or not (after a reload whose
+connection hangs, say), shows what this device kept of it at once, until its
+live history replaces it. A reload on a connection too bad to answer within 3
+seconds opens the app the service worker cached rather than waiting for the
+browser to give up.
+A way back that outlasts its first moments reads what the page has, as offline
+does (below), whatever the browser says of its network (a bad connection looks
+online to it): a room or thread opens as it was, or as this device kept it, and
+nothing shows as loading; one with neither says "Not available yet – Loads once
+reconnected". This holds after a reload that can't reach the server too.
+Reading the latest of what shows then moves your read position, as connected,
+and your read cursor goes to the server at the next sign-in. What needs the
+server's answer there and then says when it can be at once, rather than waiting
+for its request to give up: Join and Leave toast "Join once reconnected" (or
+"once you’re back online" offline), Create room and a new private conversation
+open with their form disabled and saying so, and editing a description waits.
+A pane whose members were never listed says "Members load once reconnected".
+
+**Offline**: when the browser says it has no network (`navigator.onLine`, its `offline`
+and `online` events) and the connection has gone with it, the page doesn't
+call it a reconnect: past the way back's first quiet moments, a pill with a
+cloud, centred on the header's bottom edge (over the top of the room's
+description; on a phone, a full-width row above the header), says "Offline – Showing local history" with
+no Try Again (nothing to retry), and an × that puts it away until the network
+goes again, the stall never counts as needing you, the account bar at the foot
+of the rooms list dims as the banner does, shows the offline symbol in place of
+your avatar and says "Offline" under your name (still, with the banner put
+away), and the tab's icon turns grey until the connection is back. The
+client waits for the network before connecting again; once it's back, the way
+back's quiet moments and its stall count from then, not from the drop.
+Meanwhile the page keeps everything it had:
+
+- **Rooms and threads** open as they were: one loaded on the connection that
+  went shows those messages (an empty one says so, as online: "Nothing here
+  yet"); one this device kept (Keep history on this device) shows what it
+  kept; one with neither says "Not available offline". Nothing shows as
+  loading.
+  The start screen, with no room open, says "Offline – Connects once you’re
+  back online".
+- **What you do waits in place.** The composer takes typing, replies and
+  mentions, and messages, reactions, edits and deletes are done as online:
+  everything you send goes through the room's queue, connected or not, and
+  shows where it will be, as it will be, until the server confirms it. A
+  message shows after the timeline, under your name with no time, whatever
+  arrives meanwhile, until the timeline has it: grouped under your last
+  message, or after the day's divider, as the timeline will show it, so it
+  lands without moving anything; an edit shows its new text in
+  place; a delete shows "Message deleted"; a reaction shows on its chip. Until the
+  server confirms it, what's unconfirmed is dimmed slightly from the first (only
+  that part: the new text, the tombstone, the chip, the row), and a mark for each action waiting
+  on the row sits at the end of its text line, oldest first, side by side, in
+  the slot the edited dot uses (that slot is only for "edited" and your
+  unconfirmed actions): a grey clock while it waits to go by itself (not tried
+  yet, or waiting for the connection, a drop mid-send included); a grey dashed
+  circle while it's going, connected, its answer not back; an orange
+  clock with an arrow while it waits to go again by itself (the server asked to
+  wait; the server failed on it, tried again after 5 s, then 10 s, doubling; or
+  it didn't answer in time, tried again after 5 s); a red ⓘ once it needs you
+  (refused, or failed on or unanswered five times, when its menu adds "May
+  have gone through"). Nothing waits on a timer or fades: what you do shows
+  dimmed and marked at once, the mark changes as its state does, and once
+  confirmed it is undimmed and unmarked together, so nothing dims after
+  showing as done. Each mark is a button opening its menu: the kind of
+  action at its top left (Message, Edit, Delete, Reaction), its
+  status at its top right (Queued, Sending, Retrying, Failed, in its mark's
+  colour) and beside it a trash button, **Discard queued action**, that takes
+  it back, or a spinner in its place while a try is out, a quoted line of what it does (its text, the text
+  it deletes, or the reaction and its message), then the server's words if it
+  gave any ("Error: Message too large"). Below, grey offers **Edit** until it
+  has gone once (a message back into the message box, after anything typed there; an edit's
+  editor, from the queued text), orange **Retry now** unless the server
+  asked for the wait; red offers **Retry** (as a new request if refused, as the
+  same one if it may have gone through) and **Edit**. On a phone the menu is a bottom sheet listing every action
+  waiting on the row. A refusal is said once to a screen reader; a message you
+  send is read out once, as its row is added: it lands in that same row, which
+  neither moves nor is drawn again (a follower is as tall without its time as
+  with it), so it isn't read out again. What changes the
+  same message merges: reacting again changes the one reaction (none, set back
+  to what it was), a second edit takes the first's place (a refused one's too),
+  a delete drops the reactions and edits waiting for it, or refused. In
+  the sidebar each room and thread row with something that needs you has a
+  red count beside its +; a room's includes its threads'. It takes you to the
+  oldest, in the order done (a message at the end of its pane, a change on its
+  message, its thread opened for it), and opens its menu. What goes by itself
+  isn't counted. A message's files (a pasted picture, say) go with it through
+  the queue, online too: queued, it shows each picture as it is on this device;
+  once connected it is posted and each file written, its picture showing with
+  its progress along the foot until the server's copy replaces it, and its
+  mark moving onto the posted message until the last file is written (still
+  from this device after a reload, or a write that failed and goes again). A
+  write lost or cut short is retried by attaching the file again (at most 3
+  times, as each starts one of your uploads; then red, "The file didn’t
+  upload", with Retry for 3 more). A file the server refuses (too large, a
+  type it doesn't take) is red with its reason. Up to 100 MB of files can wait
+  on this device; past that, Send says "Too much is waiting to send" and the
+  draft stays while the connection is away, and connected, the file goes all
+  the same, held for the visit only. A file this device couldn't keep (no room
+  left) says "The file won’t outlast a reload" where it waits. A posted message can't be taken back to edit, only discarded
+  (its files then don't arrive); one taken back to edit before it went brings
+  its files back into the message box. A wait the server asks for on uploads
+  holds back only that room's queue. Commands with files (`/emoji add`), a
+  first post that joins the room, and typing live still send at once.
+  Commands, starting a thread,
+  removing a reply reference, ticking a task, joining, and a message that
+  would add whom it mentions (the line over the composer, ticked: "Add people
+  once you’re back online") wait for the
+  connection, dimmed with a tooltip
+  saying they're "available when you’re back online"; Reply, Copy and Quote
+  work. The queue is kept with the room's draft, on this device when drafts
+  are (its files beside it; with Retention set to Don’t keep, neither outlasts
+  the visit, and clearing an account's history, turning keeping off or signing
+  out without keeping it takes its queued files off this device at once), so a reload keeps it, and a draft with something queued is never
+  dropped to make room for others. Each room's go in the order they were done,
+  one at a time, rooms side by side, so a message waiting for its link
+  previews holds up no other room; the one going can't be taken back while its
+  try is out (a message still waiting for its previews can), and one that went
+  once and lost its answer can be discarded between tries but not edited (the
+  server may have it), and what's done there while some are still to go goes after them. One
+  the server failed on or didn't answer in time holds back only its own room's;
+  a wait the server asked for holds back every room's, as it would refuse them
+  too: what waits in other rooms says "Rate limited". Taking back an action that
+  holds its room ends the wait. A message whose own copy arrives before the
+  server's answer shows once. Each goes as one request (`id`), a message with the link
+  previews it would have had, so one the connection loses goes again as the
+  same request, which the server answers without doing it twice (§1.2): after
+  its room has caught up, which brings what it did, so it shows once answered. One
+  the server refuses stays, red, and the rest go on; an answer this client
+  doesn't know counts as refused. One cut
+  off by Disconnect waits for the next connection. A reaction, edit or delete
+  in a room read without joining goes as it would have online: a reaction made
+  there joins the room first, while one made before you left the room doesn't. A
+  message there waits to be sent once joined ("Join once you’re back online"). An
+  edit or delete of a message from before a reload whose room hasn't loaded yet loads
+  back to it first. One for a room that is no longer joined (nor listed, for a
+  reaction, edit or delete) says "That room is no longer here".
+- **Search local history** searches what is here; "Load more" for a room's
+  older messages says they load once you're back online.
+- **The member list** shows everyone offline, under the one Offline heading,
+  with no last seen: no one can be seen to be online. So does a way back that
+  has stalled.
+
+Once connected and the open room has caught up, after a drop the page had
+shown (offline, or a way back that needed you), a pill above the composer says
+"Back online", with how many messages came meanwhile in the open room and how
+many of those waiting went ("Back online · 3 new messages · 2 sent"), for three
+seconds after the last one goes. A quiet reconnect, which said nothing, says
+nothing coming back either.
 A request that takes more than 600ms says so in a toast above the composer
 ("Leaving…"), which goes when it's done; one that fails leaves its error there
 until the next request, or until its × closes it. An error of the connection
@@ -201,7 +413,7 @@ in an `auth` or `me` result, and the `users` of `room_list` and `room_update`
 field by field: a present field replaces (`null` too, as an ordinary value), an
 empty one (`""`, `[]`, `{}`) clears it and is kept as cleared, and a missing
 one changes nothing. `ext` merges the same way one level down
-([PROTOCOL.md §4.12](https://github.com/shazow/apron/blob/main/PROTOCOL.md#412-ext)): each key replaces the kept value, an empty value
+([PROTOCOL.md §4.13](https://github.com/shazow/apron/blob/main/PROTOCOL.md#413-ext)): each key replaces the kept value, an empty value
 clears that key (kept as cleared), and `"ext": {}` changes nothing. Your own `status` comes only
 from `you`, never from your entry in `users` or `members`. Recorded objects, a message's or reaction's `from` and a
 membership's `user`, describe the user as of their record and never merge. A
@@ -221,9 +433,12 @@ name that is the user's own `user_id` needs no handle beside it). A handle that
 merely differs from the name says nothing more, so it isn't shown; one that is
 shown is needed, so it stays whole, giving way only after the name and the role
 badges. The profile card always shows the `@user_id`, and the mention picker
-lists it to pick by. Without an avatar, a
+lists it to pick by. Without an avatar, or with one that doesn't load (offline,
+when its server didn't let the browser keep it), a
 person's initials sit on a muted tint whose hue is hashed from their `user_id`,
-so the same person has the same color on every client. A user's `roles`
+so the same person has the same color on every client; a server's avatar falls
+back to its initials the same way. Avatars load as the browser's cache says:
+fetched again only when the server's headers ask for it. A user's `roles`
 ([PROTOCOL.md §3.3](https://github.com/shazow/apron/blob/main/PROTOCOL.md#33-identity)),
 such as "admin" or "bot", show as small outlined badges beside the name in
 message headers and the member list, never as part of it, so no name can pass
@@ -294,8 +509,10 @@ Online. Without presence (a server without the `status` capability, or no
 member with a status) it is one list with no heading, since a Members heading
 would repeat the panel's own. Within a section, members sort by status, then
 name. A server may list only the most recently
-active members of a large room, with `member_count`, the number of users who have joined; the list
-then says so, and the count in its header is the total. In a room you have
+active members of a large room, with `member_count`, the number of users who have joined; the count in
+its header is the total, and the ones left out count as offline, after Offline's own count: **Offline · 14
+(of 18)**, whose tooltip says the server lists only the most recently active. With no Offline heading (no
+presence, or everyone listed online), only the header's count shows there are more. In a room you have
 joined, with the `rooms` capability, a small **+** after the header's count
 (**Add member**) opens **Add people to …**, a centered dialog with the same
 people picker as New private conversation (below): the people the client knows
@@ -441,6 +658,10 @@ shrinks (the composer taking another line, a reply bar, staged files, the
 typing row), the messages just above the composer stay in view, pushed up
 rather than covered: at the latest message it stays there, and scrolled back,
 the view moves with the edge. Resizing the window keeps the view where it is.
+Not while the mouse is on the messages and you aren't typing below them, such as
+when a message you send shows after the timeline: the messages stay where
+they are, so a second click lands on the same one, and follow the latest again
+once the mouse leaves them, unless you scroll meanwhile.
 
 A phone's on-screen keyboard covers the page rather than resizing it, and the
 browser pans the page to keep the field in view. While it's up, the app is
@@ -523,7 +744,8 @@ row with a rust rule, pulses once as it arrives or when an edit adds you (never
 on replayed history), turns the unread bubble of the room or thread you aren't
 reading orange with an `@` (a thread's on its own row, listed under its room
 while it has news, not on the room as well), and,
-when it lands above the fold, turns the jump bar rust with **Jump to mention**.
+when it lands above the fold, turns the jump bar rust: the whole bar is the button, with a round arrow at
+its end (**Jump to mention**) pointing down to it.
 Text that merely contains your `@user_id` does none of that.
 
 Clicking a user's mention chip in a message, a sender's name or avatar, or a
@@ -532,13 +754,24 @@ bottom sheet on narrow screens) with their avatar, name, `@user_id` (always,
 here, with a copy button beside it), role badges, "(you)", a warning when another known user shows under
 the same name, their bio where the server keeps one (plain text with its
 line breaks, never markup; its `http(s)` links open in a new tab), and whether they're in the open room. **Message**, the
-card's primary action, opens a private conversation with them (below), for
+first of the card's actions, opens a private conversation with them (below), for
 anyone but you and the system identities, while you're signed in to an account
 (not a guest) on a server with the `rooms` capability. **Mention** puts their
 chip in the composer, and **Add to
-room** appears where the member list would let you add them. Escape, a press
+room** appears where the member list would let you add them, with whether they're in the room under it. Escape, a press
 outside, or tabbing out closes it. Mentions inside a reply's quote only read,
 since the quote is the button that jumps to its message.
+
+The tab title says where you are, most specific first, since a narrow tab cuts
+off the end: the unread count, then the open thread, the room, the server, and
+Apron, as in `(3) Deploy checklist · general · Example · Apron`. A room shows its
+title, a private room named for its members their names, and only a room with no
+title its id, as `#room_id`: `#` and `@` are for ids, not titles or names. On a
+server without rooms (no capability `rooms`) the title leaves out its one room,
+until messages in other rooms show those too. The
+server shows its title, else its address, and one called Apron isn't named twice.
+The connect screen, and a window that another window has taken the server from,
+say just Apron.
 
 A mention that lands while the tab is hidden or unfocused flashes the tab title
 and plays a soft chime. **Preferences** (the profile bar's one button) has a
@@ -551,8 +784,8 @@ room or its threads) and All messages in joined rooms (a joined room or its
 threads). Messages of your own never notify. At
 least one stays checked: until you choose, mentions, replies and all messages
 in private rooms, so a conversation started from a profile card alerts from
-its first message, and push sends `private` in its `wake` (§4.9.4) for it to
-push; the switches below turn notifications off. The choice is kept per account on each server,
+its first message, and push sends `private` in its `triggers` (§4.9.2) for it
+to push; the switches below turn notifications off. The choice is kept per account on each server,
 and for a server's guests together (their `user_id`s change with each
 connection), and applies in other tabs. The earlier device-wide "Everything"
 carries over as every scope.
@@ -602,7 +835,12 @@ the client applies as it arrives; any it doesn't send is off. Adding a
 passkey or an email address to the signed-in connection isn't a sign-in, a
 guest's included, nor is a repeat `auth` as the user the connection is
 already signed in as: the mutes stand. A lost connection keeps the pause
-until the next sign-in, so it doesn't flicker off while reconnecting. The client works out when the
+until the next sign-in, so it doesn't flicker off while reconnecting. A pause,
+resume or room mute asked for while the connection is away (offline, or
+reconnecting), or whose request went with the connection, shows at once and goes
+to the server, as the same request, at the next sign-in; what the server says of
+it meanwhile waits under it, and shows again if the server refuses it. Signing
+out, another account or another server drops it. The client works out when the
 pause ends as it arrives, and resumes on its own then. While paused, the row
 reads "Paused until 14:30" (or "until tomorrow 9:00", "until you resume"),
 the profile bar's gear carries a small bell-off badge, and nothing notifies
@@ -638,15 +876,18 @@ browser path as the page's own.
 
 Until notifications are turned on or off on this device, the first mention
 you'd hear (in a room you muted too, but not while paused or on do not
-disturb) offers them once: a small prompt (the design system's `Nudge`), "Get
-notified when you're mentioned?", saying who mentioned you and where, and how
-far they'd reach (even when Apron is closed, where push works here; else while
-it's open). Its **Turn on** does what the switch does, from the same tap;
+disturb), or else the first reply to one of your messages (while Replies to my
+messages is checked, and not in a room you muted), offers them once: a small
+prompt (the design system's `Nudge`), "Get notified about mentions and
+replies?", saying who mentioned or replied to you and where (not in a private
+room named for its members, where that's the same name), and how far they'd
+reach (even when Apron is closed, where push works here; else while it's
+open). Its **Turn on** does what the switch does, from the same tap;
 **Not now**, or Escape within it, turns them off. Either answer, or using the
 switch, is the choice, so it isn't offered again on this device, nor once the
 browser blocks notifications. In an installed app (a Home Screen or desktop
 app window) where push works for the signed-in account, the same prompt is
-offered as soon as you're signed in, without the mention, since a phone that's
+offered as soon as you're signed in, without a mention or reply, since a phone that's
 rarely open may not see one arrive for days, and each device asks for its own
 permission. With the rooms list showing, it sits above the
 profile bar, pointing at the button to Preferences where the switch lives, and says
@@ -660,14 +901,16 @@ forward. Notifications show through the service
 worker, or from the page where there is none yet. Permission revoked in the
 browser's site settings reads as off.
 
-When the server offers web push (`server.push.webpush` with its VAPID `key`,
-§4.9), push is for a signed-in account (not a guest), also while it
+When the server offers web push (`server.push.webpush` with its VAPID
+`vapid_key`, §4.9.3; from a server of version 10, which has no `vapid_key`,
+its `key`), push is for a signed-in account (not a guest), also while it
 reconnects. It is per account on each server, off until turned on, and
 turning it on or off in one tab applies in the others. Turning it on (with the
 Notifications switch, or its button) subscribes this browser with the
 server's key (replacing a subscription made with another key), and sends
-`push_register` `{kind: "webpush", url, push_id, keys: {p256dh, auth}, wake}`
-from the subscription after each `auth` as that account. Turning it off sends
+`push_register` `{kind: "webpush", url, push_id, subscription_keys: {p256dh, auth}, triggers}`
+from the subscription after each `auth` as that account (to a server of
+version 10, `keys` and `wake` in their place). Turning it off sends
 `push_unregister`. This browser has one subscription for all accounts: it goes
 once no account here has push on (also checked on load, for one turned off
 while offline), and accounts on servers with the same key share it. When
@@ -701,14 +944,39 @@ after its next `auth` (not another account's) until the server answers it.
 Once signing out has worked it turns push off for
 that account here even when the server can't be told; a sign-out that fails
 (with requests still pending, say) leaves push on. A registration the server refuses shows its
-message in the setting.
+message in the setting. Each `push_register` result says how the server's
+pushes to this browser go (§4.9.1, `state` and `reason`), and the latest one
+for the account and endpoint is kept, and forgotten on signing out, on
+moving to another server, and when the server refuses a registration (its
+message shows instead, and the earlier state doesn't come back once the
+message goes). While push is on and the state is `failing`, the note under
+the Notifications switch says so instead of "On,
+even when Apron is closed.", in the warning tone, in the past tense: the
+server gave up on a delivery, which alone doesn't stop the others, and the
+state is only as new as the latest registration. It says "Some notifications
+couldn’t reach this device while Apron was closed", then why, read from
+`reason`: an HTTP 4xx as ": the push service refused them (HTTP 429)", a 5xx
+as ": the push service had an error (HTTP 503)", another status as "(the push
+service answered HTTP 302)", other short text in brackets, or nothing more.
+While it's `paused`, the note says "Notifications while Apron is closed are
+paused on the server", then why the same way when it paused them because
+deliveries failed, in the plain tone.
+A version 10 server answers `{}`, and nothing changes.
 
-Push's `wake` is the checked scopes that `server.push.wake` lists; when the
-server lists none, no `wake` goes and the server's defaults apply. While push
-is on, a checked scope the server doesn't push is marked "Only while open"
-beside its title. When none of the checked scopes is pushed, push still
-registers, with an empty `wake`, which wakes for nothing, and the setting says
-so. A change to the choice registers again at once, with the same `url`.
+Push's `triggers` are the checked scopes that `server.push.webpush.triggers`
+lists (without it, a version 10 server's `server.push.wake`, whose `badge`
+isn't a scope and never goes; a version 11 server's is for version 10 clients
+and isn't read); when the server lists none, no `triggers` go and the server's
+defaults apply. `unread` isn't a scope either and never goes: it is for an
+endpoint that takes a push without showing a notification, such as an app's
+relay, and a browser shows one for each push (§4.9.2). While push is on, a checked scope the server
+doesn't push is marked "Only while open" beside its title. When none of the
+checked scopes is pushed, push stays on and keeps the subscription but isn't
+registered, as `triggers` that select nothing are refused (§4.9.2): its endpoint is unregistered after each `auth`, as while push
+is off, and the setting says that none of the choices alert when Apron is
+closed. A change to the choice registers again at once, with the same `url`.
+Other push kinds the server offers, such as a bot's `webhook` (§4.9.4), are
+left alone.
 
 On iPhone and iPad Safari outside a Home Screen app, push isn't offered: under
 the Notifications switch, a callout gives the steps to add Apron to the Home
@@ -743,10 +1011,11 @@ nor on a computer, whose browser offers installing in the address bar.
 made once per account on each server and kept in `apron.pushIds`, so it
 reveals neither. The service worker reads each
 push payload's `push_id`, `unread` and `message`, and shows the `message` as
-its sender and room. A payload without `message` is a badge push: it only sets
-the badge and never shows a notification. This client doesn't ask for those
-on web push, where a push that shows nothing may get the browser's own
-notice. `unread`
+its sender and room. Only a push that the trigger `unread` alone selects
+comes without a `message`, and only one for `unread` carries `read` (§4.9.3),
+which this client never registers; should one come, it shows nothing new, and
+its `read` is ignored (closing notifications for it would still leave one to
+show). `unread`
 becomes the app badge where the browser has one, cleared at 0; while Apron is
 in view, the badge is the page's own unread count. A message notification, the
 page's or a pushed one, is tagged with the `push_id` and the `message_id`, and
@@ -769,7 +1038,7 @@ only shows that notifications are waiting, this is what clears it. Until the
 page runs, they stay: web push can't close them without showing something,
 which browsers require of every push. Browsers expect each push to
 show a notification, and WebKit revokes subscriptions whose pushes don't, so
-every push but a badge push shows one: a push with nothing new, one for an
+every push shows one: a push with nothing new, one for an
 account push isn't on for here, or one that can't be read shows again, as it
 is and silently, what is already showing, else the message quietly (never
 one older than the room's newest), else "Open Apron to catch up". If the
@@ -858,7 +1127,7 @@ removes what passed the retention every few hours, as a reload does.
 Preferences says how much Apron keeps on this device, and why it stopped
 keeping more if the device ran out of space.
 
-**Search local history** (first in the room header's ⋯ menu, or Ctrl+F, ⌘F on a Mac, in place of the browser's find while signed in and no other dialog is open, or its Messages switch)
+**Search local history** (first in the room header's ⋯ menu, or `/` outside a text field, or Ctrl+Alt+/, ⌘⌥/ on a Mac, from anywhere, while signed in and no other dialog is open, or its Messages switch; Ctrl/⌘F is always the browser's find)
 starts narrowed to the open room or thread (`room:#general `, the caret after
 it; Backspace widens it to everywhere), and looks through this server's history kept on this device for the
 account signed in (none as a guest, or while keeping is off) and what the page has
@@ -889,7 +1158,7 @@ goes a page further back. Once none has more, it says everything the server has
 there is loaded.
 
 **Rooms and threads**, search's other mode (Ctrl+K, ⌘K on a Mac, as Search local
-history opens on it, or its Rooms and Threads switch; Ctrl/⌘F and Ctrl/⌘K switch
+history opens on it, or its Rooms and Threads switch; Ctrl+Alt+/ (⌘⌥/) and Ctrl/⌘K switch
 between the two from anywhere in it, keeping what's typed, under the one title)
 finds rooms and threads by name among those the page knows of: the ones you've
 joined, which the server lists in full, threads included (§4.2.1), however long
@@ -950,7 +1219,12 @@ cards without pictures.
 
 With the `command` capability, composer text that starts with one `/` is a command
 ([PROTOCOL.md §4.1](https://github.com/shazow/apron/blob/main/PROTOCOL.md#41-command)): the composer shows a **Command** tag, sets the line in
-monospace, and **Run** replaces **Send**. `/nick` (a `me` request), `/join`,
+monospace, and **Run** replaces **Send**. While it shows, the field asks the
+keyboard not to capitalize or correct the text and not to mark its spelling
+(`autocapitalize="none"`, `autocorrect="off"`, `spellcheck="false"`), and asks
+again as it goes; this is best-effort, as a keyboard may take the change only
+from the next key or the next focus. Names are case-sensitive: `/NICK Ada` is
+no `/nick` and goes to the server as typed. `/nick` (a `me` request), `/join`,
 `/leave`, `/topic` (`room_join`, `room_leave`, and `room_set` with the room's
 new `description`), and `/kick @user` and `/invite @user` (`room_leave` and
 `room_join` with that `user_id`), with the `rooms` capability, are handled by the
@@ -964,6 +1238,71 @@ and is never posted. `/help` lists what the server offers. The server's replies
 arrive as notices, and a failed command shows its error as a local "System
 message to you" notice and gives the draft back. `//` posts a message starting with one `/`.
 Without the capability, `/` text is an ordinary message.
+
+**Command autocomplete.** Where the server lists its commands
+([EXT.md §13](../EXT.md#13-extcommand_list)), a `/` at the start of the
+composer opens a list of them, with apron-web's own (`/nick`, `/join`,
+`/leave`, `/topic`, `/kick`, `/invite`, `/live`, as the server's capabilities
+allow), each name once, matched case-sensitively: a name the server lists is the
+server's (`/kick`, or a form such as `/topic clear`, then goes to the server as a
+command, not as a request apron-web makes, until the server stops listing it).
+apron-web's own match exactly too, with or without the extension: `/NICK Ada`
+goes to the server as a command, and the word typed suggests only the names it
+starts as written (`/Ki` shows "No command matches “/Ki”"). Each
+row shows `/name`, its arguments as the server wrote them, what it does, what it
+requires ("Required: attachment"), and "In this room" for one that acts on the
+room it's sent in. A
+command with forms (`/emoji add`, `/emoji remove`) shows once, with the words of
+its forms; once its first word and a space are typed, the list shows the
+command and each of its forms as entries of their own, and the next word typed
+narrows them. A command that requires a reply shows only while
+replying; while replying, commands that use the reply come first, and with
+files attached, those that use files. A command that requires a room isn't
+offered where there's none (a server without rooms). ↑ ↓ move, Tab takes the
+highlighted one, and so does Enter, unless nothing is typed of the word or the
+words typed already name a command, when Enter runs it. Enter takes Browse all
+commands only once the arrows went to it: Enter on a command no row names sends
+it. Taking one puts in
+`/name ` and nothing else. Once the words typed name a command and its
+arguments are typed (`/server title My server`, `/kick @bob being rude`), the
+card shows that command's entry alone, as the command reference does, and keeps
+it shown while they are typed: it only informs, so Tab and the arrows stay the
+field's, and Enter sends. It goes when the draft is no command or names none,
+and when it's sent. Escape puts the list or the entry away while the same name
+is typed. A command that isn't listed still goes to the
+server. The list is asked for as the first command of the page starts, and
+again after `/help`; it is kept for the `user_id` it was listed for, an
+account's on the device too, so the next visit offers it at once (and asks
+again as a command starts), and an account with none kept asks on connecting,
+at most once a day. A dropped connection on its way back keeps it, as it keeps
+the page; signing out, or in to another server or as another user, puts it away
+at once, so the last account's commands are neither offered nor run meanwhile.
+Without the extension, there is no list.
+
+**Command reference.** With the same extension, once the server's list is known,
+`/help` alone opens a dialog of every command instead of going to the server (and
+asks for the list anew; if that fails, it says the list may be out of date), and
+so does **Browse all commands**, the last row of the `/` list, which leaves the
+draft as it is (where the list couldn't be had at all, the dialog says the
+server's commands couldn't be loaded, over apron-web's own). It reads as a document, as the keyboard shortcuts do: a heading
+for each group of who may use them, as the server groups them (Everyone, Guests,
+Members, Room owners, Roles, Admins), then the server's others, then apron-web's
+own (Built into the client), empty groups left out; one of apron-web's own that
+the server's takes over is crossed out there, "Replaced by the server's /kick", and
+can't be pressed. Each command is its `/name` and
+arguments as code, what it does, and a label of what it fails without, such as
+"Required: attachment" for `/avatar` (a reply, a mention or an attachment), and
+"In this room" for one that acts on the room it's sent in (where there's no room,
+one that requires it says "Needs a room" and can't be pressed); each form, such as `/emoji add`, is an entry of its own. A command's code is a
+button (**Use /emoji add :<name>:**), still read as the page's text, underlined under the
+pointer: pressing it (click, Enter or Space; Tab goes through them in order)
+closes the dialog and puts `/name ` at the start of the composer, in place of the
+command text there (what was typed before Browse all commands, or the draft's
+first word when it is a command), keeping a reply and files, with the focus at
+its end. Escape, the close button or the backdrop closes it, and the focus goes
+back to the composer. Its body keeps its scrollbar shown while it scrolls, so
+it's plain there's more below. Its code loads on demand, the first time it
+opens.
 
 **Live typing.** With the `embed:append` capability, `/live` alone (with or
 without `command`) is the client's own: it puts the composer in live typing
@@ -1162,11 +1501,18 @@ the **…** before its **+**; the **…**, or the heading again, shows them all.
 **Other Rooms** folds alike, to nothing, as its rooms have no news. Each starts
 open and stays as you left it, on this device.
 
-**Rooms** and **Private** list their rooms in an order kept on this device, per
+**Rooms** lists its rooms in an order kept on this device, per
 account on each server, rather than the order a server happens to send them in,
 which may differ from one visit to the next. A room takes the next place the
 first time it's listed, so a new one goes last and nothing you arranged moves.
-Drag a room by its row to another place in its own section: with a mouse it
+**Private** lists its rooms most recently active first, by the newest `log_id`
+known in the room or in a thread of it you've joined; those with none known go
+last, and ties keep the order kept on this device. While the pointer or keyboard
+focus is on the Private list its rows hold still, a room that just got a message
+moving up once it leaves, so nothing slides out from under a click; a new one
+leads at once. Private's rooms aren't dragged, and Alt+↑/↓ on one opens the room
+above or below the open one, as it does anywhere else.
+Drag a room by its row to another place in Rooms: with a mouse it
 lifts once the pointer has moved a few pixels (a click that drifts stays a
 click); on a touch screen hold it for a moment and it
 lifts (a tap still opens it, and a swipe still scrolls). While it's carried
@@ -1183,7 +1529,7 @@ nothing scrolls under a pointer that isn't near either. A
 drag starts only from the room's own row, not its threads, its **+** or its **…**, and never opens the room. Dragging
 is ready a few seconds after the page opens, or as soon as the pointer comes over the rooms (its code loads apart from
 the page's); before then a press on a row only picks it. From the
-keyboard, Alt+↑ or Alt+↓ on a room moves it a place (as in the WAI-ARIA
+keyboard, Alt+↑ or Alt+↓ on a room in Rooms moves it a place (as in the WAI-ARIA
 rearrangeable listbox; its row names the keys as `aria-keyshortcuts`), the keyboard staying on it and the move announced. In a
 folded section a room moves among the ones shown, the hidden ones keeping their
 places. Threads keep their own order, most recently active first.
@@ -1337,7 +1683,8 @@ else there is without looking for it, and folds as the other sections do;
 unfolding it lists afresh.
 Picking one opens it to read through its history (§4.3) without joining it, since joining shows in it for everyone:
 its row shows it open, its threads are listed under it to read too, and the header has **Join**, the primary
-button beside its ⋯ menu, which joins it (`room_join`), as posting there does first. Until then it doesn't
+button beside its ⋯ menu, which joins it (`room_join`), as posting or reacting there does first (the server keeps a
+reaction from someone who hasn't joined, but sends it only to members, so it would vanish). Until then it doesn't
 deliver live (§3.4); Join makes it live and lists it with your rooms, keeping what was read (older pages
 scrolled back through too) and catching up only on what came since, rather than starting over from its newest page.
 
@@ -1397,12 +1744,17 @@ it always has that avatar and name. The quote may point into another room:
 clicking it opens that room or thread, loading the thread's history if needed,
 and highlights the message.
 
+A message's More menu (⋯ on its toolbar) offers **Copy text** below Copy link,
+for a message with text: it copies the text as it was written, so a markdown
+message gives its Markdown (`**0 errors**`, not "0 errors"). Like Copy link, it
+says Copied for a moment.
+
 On touch screens a message's actions wait for a long press, which a finger
 may drift up to 10px through (further is a scroll), or the system's own long
 press; a tap shows nothing, and messages take no text selection, so a stray
 press doesn't select words or pop the toolbar. The press opens a larger
 toolbar with **Reply** and **React** up front and ⋯ opening the rest as a
-menu of rows: Start thread, Edit, Select, **Copy text**, Copy link, Remove reply
+menu of rows: Start thread, Edit, Select, Copy link, Copy text, Remove reply
 reference and Delete, as each applies. A tap on the message, Escape or focus
 leaving puts it away. A press on a reaction chip, a link or media is theirs.
 
@@ -1437,7 +1789,9 @@ keywords, and with `ext:emoji` the server's custom emoji first, by key, `alt`
 and tags, which insert their key. A key in a message, a description, a
 welcome or the server's description shows as its image, at the height of the
 line, once the catalog has arrived (it is fetched the first time a key shows
-or a picker opens); keys in code stay text. The composer's emoji button (always there: emoji are text) opens the
+or a picker opens, and kept on this device, so it shows at once next time, even
+offline, while the server's replaces it; a fetch that fails is tried again after
+30 seconds, then twice as long each time, up to 10 minutes); keys in code stay text. The composer's emoji button (always there: emoji are text) opens the
 same full picker and inserts the emoji at the caret, over any selection,
 leaving mention chips and command mode as they were. The picker is
 [emoji-mart](https://github.com/missive/emoji-mart), drawn by `EmojiPopover`
@@ -1684,8 +2038,25 @@ Embeds render by kind, in the design system's components ([PROTOCOL.md §4.8](ht
   any order) doesn't show under a card for that place, so the link isn't
   previewed twice; where there's no card, the preview shows.
 
-With the `edit` capability, **Edit** on your own message opens it in place, in
-a box like the composer: its text, with its embeds above it as tiles like a
+With the `edit` capability, **Edit** on your own message opens it in the
+composer, in place of the draft, which waits as it was and comes back once the
+edit ends (a voice message being recorded stops and goes to the draft's files
+first); the message's row is marked in the accent meanwhile, its text as sent,
+and scrolled into view. "Editing" and the message's first line, with ×, sit on
+the field's top edge where a reply's would; that text goes to the message, as a
+reply's goes to the message replied to. The edit is kept with its room or
+thread as its draft is: going elsewhere and back finds it as it was (for this
+visit; a reload asks first once it changed something). Reply, a command from the
+reference, or a queued message taken back to edit, all of which change the
+draft, end the edit first, asking whether to discard it if it changed anything.
+If the message is deleted, what the edit changed goes to the draft, files
+attached to it included. It is the same field, emoji button and **Expand** to the full panel
+with its formatting and Preview (whose Escape closes it before a second
+cancels), and attach and voice as for a draft, but no link previews or
+commands. Files picked, pasted (in the field or on the timeline), dropped on the
+pane or recorded while it is open attach to the edit, not the draft, after the
+message's own embeds (not on someone else's message that only shares its text
+with you, nor without `embed:upload`). Its text shows with its embeds above it as tiles like a
 draft's files (an upload as its picture, audio with a player, or a file card;
 a terminal as a card with its title, saying "Live terminal" or "Terminal
 output"; live text in the body as "Live text", "Still arriving"; a link
@@ -1699,7 +2070,11 @@ name, for a server that keeps embeds as given; a server that hosts the file
 keeps its own `og`, and the timeline shows the `title`). **Cancel** or Escape
 drops it all, and Save with nothing changed just closes. Save is off once
 neither text nor an embed is left (delete the message instead), and an upload
-still being written has no (x).
+still being written has no (x). Files attached go with the save as upload
+embeds after those it keeps ([PROTOCOL.md §4.8.2](https://github.com/shazow/apron/blob/main/PROTOCOL.md#482-embed-identity)), each then written to the
+`write_url` its answer lists, as a new message's are: through the room's queue,
+connected or not, kept on this device until written, so the edit's mark says
+where it got to.
 
 Outside the editor, each embed on your own messages shows an **(x)** on its
 corner while hovered (always on touch screens), which saves the message without
@@ -1767,12 +2142,16 @@ again, and the connected server's own frame stands in for it. Then the form offe
 choice among the schemes the server advertises (`auth`, then the rest of `signup`, in its order; chosen first is the
 way this device last signed in to that server, guest included and kept through signing out, marked "last used",
 else the server's first;
-Passkey, below; Email, External and Token, further down) that this app can use here: with one there is no
+Passkey, below; Email, External and Token, further down) that this app can use here, each called by the server's
+label for it where `server.labels` gives one
+([PROTOCOL.md §3.2](https://github.com/shazow/apron/blob/main/PROTOCOL.md#32-authentication)), else by this app's
+name, and External without a label by the server's host, where its sign-in begins: with one there is no
 **Sign in with** row, and with none (only passkeys in a browser without them, or schemes this app doesn't know) it
-says which the server asks for and offers **Change server**. A server whose greeting says it only reads, a served
+says which the server asks for and offers **Change server**. The choices sit side by side while every one fits on
+that line whole, else one to a row in the same order, where a long name wraps. A server whose greeting says it only reads, a served
 archive (`ext:archive` with `guest`, [ARCHIVE.md §4](../ARCHIVE.md#4-serving)), which signs every guest in as its own
 `you`, asks nothing more: **Continue** joins it as a guest, with no display name and no `me` after. Whether any other
-server lets a guest write is only known once signed in (`you.ext.permissions`), so the name is asked there as usual. A server speaking another protocol version gets a
+server lets a guest write is only known once signed in (`you.ext.permissions`), so the name is asked there as usual. A server speaking a protocol version this client doesn’t (v10 and v11 are both spoken) gets a
 warning, and signing in goes on. Asked to sign in (the profile, the read-only bar, a held session), the screen opens
 at this second step for the connected server. Once the server in the field
 has answered, the top of the form shows it as it shows itself
@@ -1821,8 +2200,12 @@ to … as …" with **Sign out** at the end, in the danger tone. A guest's Sign-
 row is **Sign in** alone, at the end of its hint's line, as the composer offers it where guests can't post: the
 connect screen, at the way the server signs in first, whatever the server's
 `auth` lists (as the composer's). An account's offers, where the server's `auth` lists them,
-**Add passkey**, **Add email** and **Add external sign-in**, and the row after
-it **Sign out**. Add email proposes and approves on the account's connection,
+**Add passkey**, **Add email** and **Add external sign-in**, each a button
+with a plus and the scheme's name alone: the server's label where it gives
+one, else **+ Passkey**, **+ Email** and **+ External sign-in** (not the host,
+as the connect screen has it: signed in there, that would read as adding the
+server), in a group named "Add a way to sign in". Below, these go by their
+actions' names. The row after has **Sign out**. Add email proposes and approves on the account's connection,
 which adds the address to the account (§4.11). Adding needs the
 scheme in `auth`, since adding is a way back in and a scheme listed only in
 `signup` doesn't sign in (the spec doesn't say whether servers may allow
@@ -1835,15 +2218,21 @@ so adding one keeps your guest identity and message ownership; signing in
 restores the identity attached to your chosen passkey. **Add email** asks for
 an address, proposes adding it on this signed-in connection (`auth` with
 `scheme: "email"` and `email`), and approves the proposal with the emailed code
-on this same connection (`scheme: "email"` and `token`, no address), which
-adds the address to the account and answers `{}` (§4.11.3); a refused code says
-the address may belong to another account. A typed code works only on the
-connection that proposed it, so if this connection dropped in between, the
-form asks for a new code; the link in the email still adds the address (below).
-**Add external sign-in** proposes on this connection (`scheme: "external"`,
-`return_url` and `state`) and opens the server's page in place of this one; the
-page comes back with a link that adds the identity, or, where the server won't
-return here, shows a code for the form. Adding doesn't change how
+with the proposal's `state` (`scheme: "email"`, `token` and `state`, no
+address), which adds the address to the account and answers `{}` (§4.11.3); a
+refused code says the address may belong to another account. With the `state`
+a typed code works on a later connection too (§4.11.2), so if this connection
+dropped in between, the code still adds the address once the page has
+reconnected, signed in to the same account; signed in as another, the form
+asks for a new code. A code refused on another connection than the one that
+proposed it adds the same words as the connect screen's (below), since a server from
+before the `state` takes it only there. The link in the email also adds the address (below).
+**Add external sign-in** opens the server's sign-in page as the connect
+screen's external choice does (below) and redeems its code on this signed-in
+connection, which adds the identity to the account (§4.12.4); the Sign-in row
+says "Finish in the window that opened." meanwhile, with **Cancel**. **Add
+passkey** goes to the server's passkey page the same way where this page can't
+create a passkey for the server's RP ID (below). Adding doesn't change how
 the session signed in: it is remembered beside it, as another way back in.
 When, as far as this browser knows, the account has no way back in that the
 server signs in with (only a kept token, pasted or an invite, or an account
@@ -1908,11 +2297,29 @@ sheet only ever opens for a tap:
 The client runs a ceremony only when its RP ID (`rp.id` when creating,
 `rpId` when signing in, else the page's host) is the server's host or a
 domain that the host is under, such as `apron.chat` for `server.apron.chat`.
-Otherwise it says "This server (<host>) asked for a passkey for <RP ID>,
-which is not its own." and opens no sheet. The browser binds a passkey to
-the page, which every server shares, so without this check a server could
-relay another server's challenge, under an RP ID that this page can use, and
-sign in there as the user.
+Otherwise it opens no sheet. The browser binds a passkey to the page, which
+every server shares, so without this check a server could relay another
+server's challenge, under an RP ID that this page can use, and sign in there
+as the user.
+
+**The server's passkey page**
+([PROTOCOL.md §4.10.1](https://github.com/shazow/apron/blob/main/PROTOCOL.md#4101-passkey-page)): a
+passkey works only on its RP ID's domain and the origins that domain lists as
+related, so on most servers other than `apron.chat`'s this page can't use one.
+A begin result may name the server's passkey page, `external.url`. The client
+goes there, as the external choice does (above, with the same window, `state`, PKCE,
+`/signed-in/` and fallback to this tab), when the RP ID fails the check, when
+the browser refuses it (`SecurityError`, which it does at once, before any
+sheet), or when the begin result has no `public_key` (the server requires its
+page this time); a dismissed sheet stays a cancel. The page runs the passkey on
+the server's own domain and sends back a code, which finishes the ceremony on
+this connection: a `webauthn` finish step with the begin's `action`, `code`,
+`code_verifier`, `redirect_uri` and `client_id`, and no `challenge_id` or
+`credential`. This works for signing in, creating an account and **Add passkey**.
+A registration begun on a signed-in connection (a guest's included) adds to that
+account, so it finishes only on a connection still signed in as it. Without a
+passkey page the client says "<server>’s passkeys work only in its own apps and
+website." under the server's welcome.
 
 The client makes no WebAuthn request of its own: no conditional (autofill)
 or `immediate` mediation and no capability probes, which password-manager
@@ -1940,10 +2347,13 @@ warns too when refused, without the token.
 
 A server may let someone only read, such as its guests, and says so in their
 `you` with `write: false` ([EXT.md §7](../EXT.md#7-extpermissions)). Signed in
-as a guest there, the composer gives way to a bar saying so with a **Sign in**
-button (it opens the sign-in panel on Passkey); signed in to an account, or as
-a guest on a server whose `auth` offers only `guest` (nothing would lift it,
-as on `/archive`), the bar only says so. Replying, reacting, editing, moving and deleting messages,
+as a guest there, the composer gives way to a bar saying "You’re reading as a
+guest. Sign in to post." with a **Sign in** button where the server offers a
+way to sign in that this browser can use: it opens the sign-in panel on that
+way, a passkey first (where guests can start one), else email, else the
+server's sign-in page. Signed in to an account, or as a guest with no such
+way (a server whose `auth` offers only `guest`, as on `/archive`, or only
+passkeys in a browser that can't use them), the bar only says so. Replying, reacting, editing, moving and deleting messages,
 starting threads, editing rooms and threads, adding or removing members, and
 Join and Leave are hidden; a room picked under Other Rooms opens to read
 through its history without joining it, as it does for anyone, and Other Threads
@@ -1957,7 +2367,7 @@ the capability the client reads none of them. `read_cursors: false` says the
 server keeps no read cursors, so the client doesn't send `read_message_id`.
 A guest who only reads (`write: false`, above) sees it in the connect screen's
 Guest hint too. Other
-extension data (`ext`, [PROTOCOL.md §4.12](https://github.com/shazow/apron/blob/main/PROTOCOL.md#412-ext))
+extension data (`ext`, [PROTOCOL.md §4.13](https://github.com/shazow/apron/blob/main/PROTOCOL.md#413-ext))
 on users, messages and rooms is kept as the server sends it, and the client
 writes `ext` (with `me`, a message, or `room_set`) only to a server with the
 capability `ext`, which keeps it; the app itself writes none.
@@ -1981,7 +2391,7 @@ connection change cancels the active ceremony. Chat requests pause while a
 ceremony is active, preventing edits from crossing an identity change.
 
 With `email` in the server's `auth` or `signup`
-([PROTOCOL.md §4.11](https://github.com/shazow/apron/blob/main/PROTOCOL.md#411-email-and-external-sign-in)),
+([PROTOCOL.md §4.11](https://github.com/shazow/apron/blob/main/PROTOCOL.md#411-email-sign-in)),
 the connect screen's **Email** asks for an address and proposes signing in
 with it: `auth` with `scheme: "email"` and `email`, which authenticates nothing
 and answers `{}` whether or not the address has an account. A proposal on a
@@ -1993,10 +2403,17 @@ after 15 minutes, by when the proposal has expired). Nothing on screen changes
 meanwhile: this connection, its identity and its rooms carry on. On a server
 the connect screen isn't connected to yet, it proposes there the same way,
 without first signing in as a guest. The code field then approves the proposal
-on that same connection (`scheme: "email"` and `token`, no address). A wrong
-code can be typed again on the same proposal; if that connection closes (the
-proposal expired, the server went away), the code field goes and the form asks
-for a new code, though the link in the email may still work (below). The code belongs to the server that proposed it: changing the
+on that same connection (`scheme: "email"`, `token` and the proposal's `state`,
+no address). A wrong code can be typed again on the same proposal. If that
+connection drops before the code is typed (a phone that put the page to sleep
+while you read the email, the server restarting), the code field stays: the
+code goes on a fresh connection to the same server, where the proposal's
+`state` lets it work (§4.11.2). A server from before the `state` refuses a
+code there, so a code refused on such a connection adds "On some servers a
+code works only in the window that asked for it: use the link in the email,
+or send a new code." to what the server said. Once the proposal has expired (15 minutes), or
+an approval went unanswered, the code field goes and the form asks for a new
+code, though the link in the email may still work (below). The code belongs to the server that proposed it: changing the
 Server field drops it and closes that connection, as does "Use another
 address". Once the code works, that connection, now signed in, becomes the
 client's connection (on its server, if another): the previous one closes, the
@@ -2011,20 +2428,67 @@ which each does. A scheme listed only in `signup` works end to end for joining
 (an email code, or registering a passkey); one listed only in `auth` only signs
 in (a passkey that only signs in is never registered from there).
 
-With `external` in the server's `auth` or `signup` (§4.11.5), the connect
-screen's **External** proposes on a connection of its own, as Email does
-(`scheme: "external"`, with `return_url`, this app's origin and path, and
-`state`), and opens the page the server answers with in place of this one,
-but only an `https` page, or `http` on a loopback host; any other `url`, such
-as `javascript:`, is refused. The page signs you in however the server
-chooses, and comes back with a link. A server that refuses the `return_url`
-(`invalid_params`: an origin it doesn't trust) is asked again without it: its
-page then shows a code, the connect screen offers the page as a link to open in a new tab, and
-the code field approves on the proposing connection, as an emailed code does.
-Any other refusal, `denied` included, is shown as the server words it, without
-asking again.
+With `external` in the server's `auth` or `signup`
+([PROTOCOL.md §4.12](https://github.com/shazow/apron/blob/main/PROTOCOL.md#412-external-sign-in)),
+the connect screen's external choice (the server's label for it, else the
+server's host; **Continue to sign-in page**) signs in on
+the server's own page, through OAuth 2.1's authorization code flow with PKCE
+(`$lib/protocol/authorization`, `$lib/ui/sign-in-page`):
 
-Every proposal, email or external, sign-in or addition, carries a new random
+1. **Begin.** The tap opens a small window at once (a browser lets a page
+   open one only during a tap), then begins on a connection of its own:
+   `auth` with `scheme: "external"` and nothing else, whose result names the
+   page, `external.url`. That connection closes. Only an `https` page, or
+   `http` on a loopback host, is opened; any other `url`, such as
+   `javascript:`, is refused. A server with the older, proposal-based
+   `external` answers with a top-level `url` and no `external` instead, which
+   this app can't use: the connect screen and **Add external sign-in** say the
+   server uses an older external sign-in this app doesn't support, to sign in
+   another way or ask its admin to update it.
+2. **Open.** The window goes to `url` with its own query kept and this
+   client's parameters added: `response_type=code`, this app's own
+   `client_id` (in place of any `url` has), `redirect_uri`, an S256
+   `code_challenge`, a random `state`, and `resource`, the server's origin
+   worked out from its WebSocket address
+   (`https://` plus host and port; `http://` for a `ws:` address on a loopback
+   host, as in development), never from anything the server said. The window
+   can't reach this one (`opener` is cleared). Where the browser blocks the
+   window, this tab goes to the page instead. Either way the request's PKCE
+   verifier, `state` and purpose are kept in session storage, one request per
+   server, for 30 minutes.
+3. **Return.** The page sends the viewer back to this app's `/signed-in/` with
+   `?code=…&state=…` (or `?error=access_denied`). In the window, that page
+   hands the answer to the tab that opened it (a `BroadcastChannel`, by
+   `state`) and closes; in this tab, it keeps the answer for the app and goes
+   back to `/`, so the code never stays in the address or history. An answer
+   is used only with the `state` of a request this tab made.
+4. **Redeem.** The code goes as `auth` with `scheme: "external"`, `code`,
+   `code_verifier`, `redirect_uri` and `client_id`, on a fresh connection that
+   is not signed in (on a signed-in one, a guest's included, it would add to
+   that account instead, §4.12.4), which then becomes the client's connection
+   as an emailed code's does, keeping the bearer `token` it gets. `iss` isn't
+   checked: the code goes only to the server it was begun on, which redeems it
+   at its own issuer.
+
+Meanwhile the hint says "Finish signing in in the window that opened." and
+**Cancel** closes the window. A decline on the page says "Sign-in was
+cancelled."; a window closed before it answered says "The sign-in window was
+closed before signing in finished."; another error from the page says what the
+page said. A tab that went to the page finishes when it comes back: an external
+sign-in at once, an addition or a passkey once the page's session has settled
+on the account it was for (the page's link controller), and a failure opens
+the connect screen with the reason. The `client_id` is
+`https://web.apron.chat/client-metadata.json`, this app's client ID metadata
+document (`static/client-metadata.json`: its name and its one `redirect_uri`),
+on that origin, which a server may read or ignore; on any other origin
+(development, Previews, another host) it is `apron-web`, since the document
+names production's `redirect_uri`. `redirect_uri` is this origin's
+`/signed-in/`: `http://localhost:5173/signed-in/` in development (a loopback
+address, which servers accept on any port), `https://` on Previews and in
+production. A copy served over `http` from a non-loopback address can't use a
+sign-in page: servers refuse that `redirect_uri`.
+
+Every email proposal, sign-in or addition, carries a new random
 `state` (§4.11.1), remembered in local storage for an hour with the server it
 went to and whether it signs in or adds, for the account that proposed it. A
 proposal outlives its connection (a disconnect doesn't cancel it, and a newer
@@ -2051,16 +2515,21 @@ that a link someone sent you can sign you in to their account, which matters
 all the more as the link can't say which account it is for. Nor can it say
 whether it signs in or adds (one proposed on another device could be either):
 when this page is signed in on the link's server (a guest too) and that server
-signs in with email or an external page, the dialog asks "Use this link on
+signs in with email, the dialog asks "Use this link on
 *server*?" and offers **Add it** to the signed-in account, as well as
-**Sign in**. Adding approves on this connection, which the server allows only
+**Sign in**. Either way, a link the viewer was asked about presents its token
+as `scheme: "token"` (§4.11.2), since it may not be an emailed link at all,
+such as an invite's; only a link of a proposal here goes with the proposal's
+`email`. Adding approves on this connection, which the server allows only
 if this account proposed it (§4.11.3); a refusal says it may have been for
-signing in, or for another account. On **Sign in** it
+signing in, or for another account. A token that the server takes as a
+sign-in to another account instead (§3.2.2), such as an invite's, adds
+nothing: the page says so and connects again, resuming its own session. On **Sign in** it
 is used as a sign-in, on the link's server (this one unless it names another;
-a `server` that isn't a WebSocket URL makes it unusable), with a scheme that
-server offers, since approval takes either (§4.11.3). Such a sign-in is
-recorded as the only scheme the server offers, or as an email or external
-sign-in, not saying which, when it offers both. A link never adds to an
+a `server` that isn't a WebSocket URL makes it unusable), if that server
+offers email or `token`. Such a sign-in is recorded as an email sign-in (a
+`link` kept from before links could only be email ones counts as one). A link
+never adds to an
 account without its addition's `state` or the viewer's **Add it**. Only once a sign-in has
 worked is a switch to another server remembered, and the server listed under
 Recent; on the same server the account signed in before is signed out of as

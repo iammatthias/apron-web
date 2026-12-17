@@ -16,8 +16,9 @@ test('? shows the keyboard shortcuts, but types a ? in a field; Ctrl+/ and the �
 		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 		await page.keyboard.press('Shift+?');
 		await expect(shortcuts).toBeVisible();
-		await expect(shortcuts.getByRole('heading', { level: 3 })).toHaveText(['General', 'Composer', 'Full panel', 'Messages', 'Rooms']);
-		await expect(shortcuts.locator('.ap-keys-row').filter({ hasText: 'Go to the messages' })).toContainText('In an empty composer');
+		await expect(shortcuts.getByRole('heading', { level: 3 })).toHaveText(['General', 'Rooms', 'Composer', 'Full panel', 'Messages']);
+		await expect(shortcuts.locator('.ap-keys-row').filter({ hasText: 'Go to messages' })).toContainText('When empty');
+		await expect(shortcuts.getByRole('region', { name: 'Messages' })).toContainText('On a message');
 		await page.keyboard.press('Escape');
 		await expect(shortcuts).toHaveCount(0);
 	});
@@ -193,6 +194,95 @@ test('Alt+↑/↓ steps through the rooms list from the composer, Alt+Shift from
 	});
 });
 
+test('Ctrl+↑ in the empty composer repeats your last message there, again for older ones and Ctrl+↓ back; with a draft it is the field\'s', async ({ preview, page }) => {
+	await preview.open();
+	const composer = preview.composer();
+	const sentWithText = (text: string) => preview.sent('message').then((all) => all.filter((p) => p.body?.text === text));
+
+	await test.step('nothing of yours yet: the key is the field\'s', async () => {
+		await composer.click();
+		const prevented = await composer.evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', ctrlKey: true, bubbles: true, cancelable: true })));
+		expect(prevented).toBe(false);
+		await expect(composer).toHaveText('');
+	});
+
+	await test.step('Ctrl+↑ brings back the last one, a mention as its chip, to send again', async () => {
+		for (const text of ['one', '@ada two', '@ada two', 'three']) {
+			// The mention picked, as a chip.
+			if (text.startsWith('@')) {
+				await page.keyboard.type('@ad');
+				await preview.suggests(/Ada Lovelace/);
+				await page.keyboard.press('Tab');
+				await page.keyboard.type('two');
+			} else await page.keyboard.type(text);
+			await page.keyboard.press('Enter');
+			await expect(composer).toHaveText('');
+		}
+		await preview.post('general', 'ada', 'not yours');
+		await expect(preview.message('not yours')).toBeVisible();
+
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('three');
+		await expect(composer).toBeFocused();
+		await page.keyboard.press('Control+ArrowUp');
+		// The repeat of `@ada two` is skipped: every press brings something new.
+		await expect(composer).toHaveText('@Ada Lovelace two');
+		await expect(composer.locator('.ap-mention[data-user-id="ada"]')).toBeVisible();
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('one');
+		// Past the oldest, it stays.
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('one');
+		await page.keyboard.press('Control+ArrowDown');
+		await expect(composer).toHaveText('@Ada Lovelace two');
+		await page.keyboard.press('Enter');
+		// It goes as the first did, mentioning her.
+		await expect.poll(async () => (await sentWithText('@ada two')).length).toBe(3);
+		expect((await sentWithText('@ada two')).at(-1)?.body.mentions).toEqual(['ada']);
+		await expect(composer).toHaveText('');
+	});
+
+	await test.step('Ctrl+↓ past the newest empties the draft', async () => {
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('@Ada Lovelace two');
+		await page.keyboard.press('Control+ArrowDown');
+		await expect(composer).toHaveText('');
+	});
+
+	await test.step('with the caret moved off the end, the keys move it; back at the end, ⌘ steps as Ctrl does', async () => {
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('@Ada Lovelace two');
+		await page.keyboard.press('Home');
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('@Ada Lovelace two');
+		await page.keyboard.press('End');
+		await page.keyboard.press('Meta+ArrowUp');
+		await expect(composer).toHaveText('three');
+		await page.keyboard.press('Control+ArrowDown');
+		await page.keyboard.press('Control+ArrowDown');
+		await expect(composer).toHaveText('');
+	});
+
+	await test.step('a message sent as text that starts with / comes back with its //, to go as text again', async () => {
+		await page.keyboard.type('//etc/hosts is the file');
+		await page.keyboard.press('Enter');
+		await preview.waitForSent('message', (p) => p.body?.text === '/etc/hosts is the file');
+		await expect(preview.message('/etc/hosts is the file')).toBeVisible();
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('//etc/hosts is the file');
+		await page.keyboard.press('Control+ArrowDown');
+		await expect(composer).toHaveText('');
+	});
+
+	await test.step('changed, or with a draft typed, the keys are the field\'s', async () => {
+		await page.keyboard.press('Control+ArrowUp');
+		await page.keyboard.type('!');
+		await expect(composer).toHaveText('//etc/hosts is the file!');
+		await page.keyboard.press('Control+ArrowUp');
+		await expect(composer).toHaveText('//etc/hosts is the file!');
+	});
+});
+
 test('r replies to the focused message, and e edits it when it is yours', async ({ preview, page }) => {
 	await preview.open();
 	const welcome = page.locator('article[data-message-id="1710000000001"]');
@@ -265,16 +355,18 @@ test('the shortcuts keep out of what else is under way: a selection, an edit, an
 	});
 });
 
-test('? over the connect screen doesn\'t open the shortcuts, then or once it is cancelled', async ({ preview, page }) => {
+test('? and / over the connect screen open neither the shortcuts nor search, then or once it is cancelled', async ({ preview, page }) => {
 	await preview.openRoot();
 	await preview.openConnect();
 	const form = page.getByRole('form', { name: 'Sign in' });
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	await page.keyboard.press('Shift+?');
+	await page.keyboard.press('/');
 	await form.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(form).toHaveCount(0);
 	await expect(page.getByTestId('connection-status')).toHaveText('Connected');
 	await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toHaveCount(0);
+	await expect(page.getByRole('dialog', { name: 'Search Local History' })).toHaveCount(0);
 });
 
 test.describe('Alt+↑/↓ onto a room listed to join', () => {
@@ -441,4 +533,28 @@ test('the timeline is one Tab stop: ← → go through a message, its words show
 		}
 		expect(onCard).toBe(true);
 	});
+});
+
+test('the first Tab shows a skip link past the rooms list, which takes the keyboard to the conversation', async ({ preview, page }) => {
+	await preview.open();
+	const url = page.url();
+	await page.keyboard.press('Tab');
+	const skip = page.getByRole('button', { name: 'Skip to conversation' });
+	await expect(skip).toBeFocused();
+	const box = (await skip.boundingBox())!;
+	expect(box.width).toBeGreaterThan(40);
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('main', { name: 'Conversation' })).toBeFocused();
+	// Not a navigation: the address stays as it was.
+	expect(page.url()).toBe(url);
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('button', { name: 'Room actions' })).toBeFocused();
+	// Hidden again once the keyboard has left it.
+	expect((await skip.boundingBox())!.width).toBeLessThanOrEqual(1);
+	// From the conversation itself, as from nowhere, ↓ goes onto the newest message.
+	await skip.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('main', { name: 'Conversation' })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	expect(await page.evaluate(() => document.activeElement?.matches('article.ap-msg') ?? false)).toBe(true);
 });

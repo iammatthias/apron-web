@@ -264,11 +264,14 @@ export const SCENES: Scene[] = [
 			await page.getByTestId('room-actions').click();
 			await look();
 			await page.getByTestId('edit-room').click();
-			const dialog = page.getByRole('dialog', { name: 'Edit thread', exact: true });
-			await expect(dialog).toBeVisible();
+			await expect(page.getByTestId('description-sheet')).toBeVisible();
 			await look();
-			await dialog.getByRole('textbox', { name: 'Thread title', exact: true }).fill('Deploy checklist, renamed');
-			await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+			await page.getByRole('textbox', { name: 'Thread title', exact: true }).fill('Deploy checklist, renamed');
+			await page.getByRole('button', { name: 'Save', exact: true }).click();
+			// Saved, the description reads again over the thread, until it's shut (interop's roomAction shuts it first).
+			await expect(page.getByRole('button', { name: 'Close description', exact: true })).toBeVisible();
+			await look();
+			await page.getByRole('button', { name: 'Close description', exact: true }).click();
 			await expect(page.getByTestId('thread-renamed')).toBeVisible();
 			await look();
 			// Your message in a thread can move back to its room.
@@ -326,7 +329,7 @@ export const SCENES: Scene[] = [
 			await page.getByTestId('message-list').evaluate((el) => (el.scrollTop = 0));
 			await expect(page.getByTestId('jump-button')).toBeVisible();
 			await preview.post('general', 'ada', { text: '@preview_guest can you look?', format: 'markdown', mentions: ['preview_guest'] });
-			await expect(page.getByTestId('jump-button')).toHaveText('Jump to mention');
+			await expect(page.getByTestId('jump-button')).toHaveAccessibleName('Jump to mention');
 			await look();
 			await preview.openRoom('engineering');
 			await expect(page.getByTestId('new-divider')).toBeVisible();
@@ -376,6 +379,15 @@ export const SCENES: Scene[] = [
 			await page.keyboard.press('Escape');
 			await preferences.getByRole('navigation', { name: 'Preference sections' }).getByRole('button', { name: 'Notifications', exact: true }).click();
 			await expect(preferences.getByRole('switch', { name: 'Notifications' })).toBeVisible();
+			await look();
+			// Renamed, the profile bar names you so: interop finds an account by it (`Open preferences. …: Lin`).
+			await page.keyboard.press('Escape');
+			await expect(preferences).toBeHidden();
+			await page.getByRole('button', { name: /^Open preferences/ }).click();
+			const name = preferences.getByTestId('display-name-input');
+			await name.fill('Lin');
+			await name.press('Enter');
+			await expect(page.getByRole('button', { name: /^Open preferences\..*: Lin(,|$)/ })).toHaveCount(1);
 			await look();
 		}
 	},
@@ -442,8 +454,19 @@ export const SCENES: Scene[] = [
 			await expect(page.getByTestId('connect-server')).toBeVisible();
 			await look();
 			await page.getByTestId('connect-server').getByRole('button', { name: 'Change', exact: true }).click();
-			// Another server: its address alone until Continue.
+			// Another server: Connect, which opens it in a new tab.
 			await page.getByTestId('server-url-input').fill('ws://127.0.0.1:9/ws');
+			await look();
+			// Disconnected, the connect screen joins anew: its guest, chosen among the ways in, joins with Join (as it does
+			// for another server than the one connected; for that one, it says Done).
+			await card.getByRole('button', { name: 'Cancel', exact: true }).click();
+			await expect(card).toBeHidden();
+			await page.getByRole('button', { name: /^Server: / }).click();
+			await page.getByTestId('server-pane').getByRole('button', { name: 'Disconnect', exact: true }).click();
+			await expect(card).toBeVisible();
+			await card.getByRole('button', { name: 'Continue', exact: true }).click();
+			await card.getByRole('radiogroup', { name: 'Sign in with', exact: true }).getByRole('radio', { name: 'Guest', exact: true }).click();
+			await expect(card.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
 			await look();
 		}
 	}

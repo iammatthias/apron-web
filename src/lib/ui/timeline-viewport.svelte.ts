@@ -14,8 +14,14 @@ import type { MentionTracker } from './mentions.svelte';
 import { ProgressiveReveal } from './reveal.svelte';
 import { newDividerBefore, type TimelineItem } from './timeline';
 
-/** How near the top of a thread reading back starts loading its older replies. */
+/** How near the top a pane must reach for it to count as filled, so it loads no more as it opens (`watchFill`). */
 const OLDER_REPLIES_MARGIN_PX = 240;
+/**
+ * How near the top reading back starts loading the page before, in heights of the pane: well ahead of it, so the
+ * page has landed by the time the reader gets there, rather than they reach the end and wait for it. Each page that
+ * lands short of this far ahead loads the next.
+ */
+const OLDER_AHEAD_SCREENS = 2;
 
 /** How long a jump waits for its target to render (a thread's history may still be loading). */
 export const JUMP_WAIT_MS = 4000;
@@ -62,6 +68,11 @@ export interface TimelineViewportHost {
 	readonly paneHeldBack: boolean;
 	/** The open pane is catching up: its history is recovering or loading, or it shows a copy held from before. */
 	readonly paneCatchingUp: boolean;
+	/**
+	 * The open pane has what the server has: this connection's rooms are listed and the pane isn't catching up. A
+	 * room restored from history kept on this device is `loaded` before then, and may be missing what came since.
+	 */
+	readonly paneCaughtUp: boolean;
 	/** The page is in view. */
 	readonly visible: boolean;
 	readonly mentions: Pick<MentionTracker, 'clearUnseen'>;
@@ -84,13 +95,14 @@ interface Divider {
 
 /**
  * Where the reader was, noted before older items land above them (`keepPlace`): the list, its scroll top and height,
- * and the pane it showed, so that a page or chunk that lands after the pane went elsewhere moves nothing.
+ * and the pane it showed, so that a page or chunk that lands after the pane went elsewhere moves nothing. A jump or a
+ * landing meanwhile notes it again where that left the list (`settle`).
  */
 interface Place {
 	readonly pane: string | undefined;
 	readonly scroller: HTMLElement;
-	readonly top: number;
-	readonly height: number;
+	top: number;
+	height: number;
 }
 
 /** Whether the list is scrolled to (near enough) its end. */
@@ -102,6 +114,11 @@ export function atLatest(scroller: HTMLElement): boolean {
 export async function until(ready: () => boolean, ms: number): Promise<void> {
 	const started = performance.now();
 	while (!ready() && performance.now() - started < ms) await new Promise((resolve) => requestAnimationFrame(resolve));
+}
+
+/** Focus is in a field outside the timeline, such as the composer: what grows below comes of typing there. */
+function typingOutside(scroll: HTMLElement, active: Element | null): boolean {
+	return active instanceof HTMLElement && !scroll.contains(active) && (active.isContentEditable || active.matches('textarea, input'));
 }
 
 /** The timeline's last row, looked for from its end: each row is one of its children, or (a thread card) inside one. */
@@ -142,18 +159,27 @@ export class TimelineViewport {
 	#divider = $state.raw<Divider>({ pane: '', phase: 'waiting' });
 	/** The divider the pane is opening at, until it has: sending or jumping to the latest (`pin`) stops it there. */
 	#landing: Divider | undefined;
+	/** Places noted for older items still to land above (`place`), until they are kept (`keepPlace`). */
+	readonly #places = new Set<Place>();
 	/** The open pane has no messages yet: its first items with them render newest first (`ARRIVAL_ITEMS`). */
 	#arriving = $state(false);
 	/**
-	 * The pane and the count of items last measured for filling it (`watchFill`), while they still stand: the room is
-	 * another with each reaction, edit or receipt in it, which needs no measuring again. Not state, only a memo.
+	 * The pane and the count of items last measured for filling it (`watchFill`), and whether they did, while they still
+	 * stand: the room is another with each reaction, edit or receipt in it, which needs no measuring again. Not state,
+	 * only a memo.
 	 */
-	#fillMeasured: string | undefined;
+	#fillMeasured: { room: string; length: number; filled: boolean } | undefined;
 	/**
 	 * The observer watching the pane's last row, kept while that row stays last: a reaction, an edit or a receipt
 	 * makes the timeline anew, and watching the same row again would look through every row to find it.
 	 */
 	#latestWatch: { observer: IntersectionObserver; row: HTMLElement; pane: string | undefined } | undefined;
+	/**
+	 * Something below the timeline took or gave back room while the mouse was on the messages (`anchorBottom`): they
+	 * were left where they were rather than following the latest, and follow it again once the mouse leaves them,
+	 * unless the reader scrolls meanwhile.
+	 */
+	#heldForMouse = false;
 	/** The timeline held at its width while a side panel slides (`prepareSlide`). */
 	#heldTimeline: { scroller: HTMLElement; width: number; release: () => void } | undefined;
 	/** Long timelines paint newest-first; each chunk revealed above keeps the reader's place. */
@@ -217,6 +243,7 @@ export class TimelineViewport {
 	/** The pane went to another room or thread: it opens at the latest, its newest items first. */
 	openPane(): void {
 		this.floatingDay.hide();
+		this.#heldForMouse = false;
 		this.#stickToBottom = true;
 		this.reveal.from(this.#host.timeline.length - FIRST_PAINT_ITEMS);
 		this.#arriving = this.#host.messages.length === 0;
@@ -224,6 +251,7 @@ export class TimelineViewport {
 
 	/** You sent, or started a live message: the pane follows the latest, and stops opening at its divider. */
 	pin(): void {
+		this.#heldForMouse = false;
 		this.#stickToBottom = true;
 		this.#landing = undefined;
 	}
@@ -248,8 +276,10 @@ export class TimelineViewport {
 
 	/**
 	 * The New divider, placed once per visit from your read position (kept on this device, the server's cursor, or your
-	 * newest message) once the pane's history has loaded, and the pane opening at it then: the one place a landing
-	 * starts, so there is one per visit.
+	 * newest message) once the pane's history has loaded and caught up with the server (`paneCaughtUp`), and the pane
+	 * opening at it then: the one place a landing starts, so there is one per visit. Placed against history kept on
+	 * this device before what came since has arrived, it would find nothing new, and the pane would stay at the latest
+	 * and follow what came in, reading it all.
 	 */
 	watchDivider(): void {
 		const host = this.#host;
@@ -257,7 +287,7 @@ export class TimelineViewport {
 			const room = host.paneRoom;
 			if (!room) return;
 			if (this.#divider.pane !== room.id) this.#divider = { pane: room.id, phase: 'waiting' };
-			else if (this.#divider.phase === 'waiting' && room.loaded) {
+			else if (this.#divider.phase === 'waiting' && room.loaded && host.paneCaughtUp) {
 				untrack(() => {
 					const divider: Divider = { pane: room.id, after: host.readThrough(room), phase: 'landing' };
 					this.#divider = divider;
@@ -291,7 +321,8 @@ export class TimelineViewport {
 	 * A thread's or a room's first page may not fill the pane, leaving nothing to
 	 * scroll back with: load older pages until it does or there are none. Not while
 	 * some of what it has are still to render (`reveal`): they may fill it. Measuring
-	 * lays the page out, so only once for each room and count of items.
+	 * lays the page out, so only once for each room and count of items, and not again
+	 * once it fills until it has fewer: each message that arrives would lay it out.
 	 */
 	watchFill(): void {
 		const host = this.#host;
@@ -303,14 +334,15 @@ export class TimelineViewport {
 				this.#fillMeasured = undefined;
 				return;
 			}
-			const measure = `${room.id} ${length}`;
-			if (measure === this.#fillMeasured) return;
+			const was = this.#fillMeasured;
+			if (was?.room === room.id && (was.length === length || (was.filled && length > was.length))) return;
 			untrack(() => {
 				tick().then(() => {
 					// Not while the pane isn't laid out (a phone showing the rooms list): it would never fill, and load every page.
 					if (!this.#shows(room.id, scroller) || !scroller.clientHeight) return;
-					this.#fillMeasured = measure;
-					if (scroller.scrollHeight <= scroller.clientHeight + OLDER_REPLIES_MARGIN_PX) void this.#loadOlder();
+					const filled = scroller.scrollHeight > scroller.clientHeight + OLDER_REPLIES_MARGIN_PX;
+					this.#fillMeasured = { room: room.id, length, filled };
+					if (!filled) void this.#loadOlder();
 				});
 			});
 		});
@@ -341,6 +373,9 @@ export class TimelineViewport {
 		// composer stays there, pushed up rather than covered: at the latest message it stays there, and scrolled back,
 		// the view moves with the edge. Before the frame paints. The window resizing (the pane's own height) is left be,
 		// but not an on-screen keyboard coming up or going down (trackKeyboard), which takes room as the composer does.
+		// Nor while the mouse is on the messages and you aren't typing below them: what changed came of what you did there
+		// (a reaction queued offline brings up the send queue), and a second click would land on another message. They
+		// follow the latest again once the mouse leaves them.
 		$effect(() => {
 			const scroll = this.#messageScroll;
 			const pane = scroll?.closest<HTMLElement>('.ap-shell-main');
@@ -349,6 +384,7 @@ export class TimelineViewport {
 			let height = scroll.clientHeight;
 			let paneHeight = pane.clientHeight;
 			let keyboardHeight = root.style.getPropertyValue('--app-height');
+			let mouseOn = false;
 			const observer = new ResizeObserver(() => {
 				const next = scroll.clientHeight;
 				const change = height - next;
@@ -358,15 +394,39 @@ export class TimelineViewport {
 				paneHeight = pane.clientHeight;
 				keyboardHeight = root.style.getPropertyValue('--app-height');
 				if (!change || (paneChanged && !keyboardChanged)) return;
+				const active = document.activeElement;
+				if (mouseOn && !keyboardChanged && !typingOutside(scroll, active)) {
+					if (this.#stickToBottom) {
+						this.#stickToBottom = false;
+						this.#heldForMouse = true;
+					}
+					return;
+				}
 				if (this.#stickToBottom) this.#scrollToLatest();
 				else scroll.scrollTop += change;
 				// A message being edited stays in view over the keyboard.
-				const active = document.activeElement;
 				if (keyboardChanged && active instanceof HTMLElement && scroll.contains(active)) active.scrollIntoView({ block: 'nearest' });
 			});
+			const enter = (event: PointerEvent) => {
+				if (event.pointerType === 'mouse') mouseOn = true;
+			};
+			const leave = () => {
+				mouseOn = false;
+				if (!this.#heldForMouse) return;
+				this.#heldForMouse = false;
+				this.#stickToBottom = true;
+				this.#scrollToLatest();
+			};
 			observer.observe(scroll);
 			observer.observe(pane);
-			return () => observer.disconnect();
+			scroll.addEventListener('pointerenter', enter);
+			scroll.addEventListener('pointerleave', leave);
+			return () => {
+				observer.disconnect();
+				scroll.removeEventListener('pointerenter', enter);
+				scroll.removeEventListener('pointerleave', leave);
+				this.#heldForMouse = false;
+			};
 		});
 
 		// Stay pinned to the latest item while the pane fills in: a room's history, its threads'
@@ -445,7 +505,7 @@ export class TimelineViewport {
 		this.#latestWatch = undefined;
 	}
 
-	/** The latest row was measured on screen or off it, in the pane `pane`: the one write of what `latestVisible` says. */
+	/** The latest row was measured on screen or off it, in the pane `pane`: every write of what `latestVisible` says goes here. */
 	#measured(visible: boolean, pane: string | undefined): void {
 		this.#latestVisible = visible;
 		this.#latestVisibleIn = pane;
@@ -478,6 +538,12 @@ export class TimelineViewport {
 	#settle(scroller: HTMLElement): void {
 		this.#lastScrollTop = scroller.scrollTop;
 		this.#stickToBottom = atLatest(scroller);
+		// What is still to land above was noted where the list was before: kept from there, it would undo the move.
+		for (const place of this.#places) {
+			if (place.scroller !== scroller) continue;
+			place.top = scroller.scrollTop;
+			place.height = scroller.scrollHeight;
+		}
 	}
 
 	/**
@@ -553,6 +619,8 @@ export class TimelineViewport {
 	readonly trackScroll = (): void => {
 		const scroller = this.#messageScroll;
 		if (!scroller) return;
+		// The reader scrolled while held: where they scroll to says whether the pane follows the latest.
+		this.#heldForMouse = false;
 		const pinned = this.#stickToBottom;
 		const top = scroller.scrollTop;
 		let scrolledUp = true;
@@ -578,13 +646,28 @@ export class TimelineViewport {
 			return;
 		}
 		const atBottom = atLatest(scroller);
-		if (top < OLDER_REPLIES_MARGIN_PX) void this.#loadOlder();
+		// The reader moved while older items are on their way: kept from here once they land, not from where the load
+		// began, which would take them back up to two screens down. Not once they have landed (the list grew), when this
+		// event may be the browser's own anchoring, which `keepPlace` goes by.
+		for (const place of this.#places) if (place.scroller === scroller && place.height === scroller.scrollHeight) place.top = top;
+		// The scroll has laid the list out already: its height is read without laying it out again.
+		if (top < Math.max(OLDER_REPLIES_MARGIN_PX, scroller.clientHeight * OLDER_AHEAD_SCREENS)) void this.#loadOlder();
 		if (!atBottom && pinned) {
 			const messages = this.#host.messages;
 			this.#seenThrough = messages[messages.length - 1]?.message_id;
 		}
 		this.#stickToBottom = atBottom;
 		this.floatingDay.update(scroller, atBottom);
+		// Scrolled off the latest row: said in this frame, so the jump to it shows with the scroll, not a frame after it
+		// with the observer's word (which reports a frame on). The floating day has just read the rows' boxes, so this
+		// lays nothing out of its own. Only off: back in view is the observer's to say, as it also marks the latest seen.
+		const watched = this.#latestWatch;
+		if (!atBottom && this.#latestVisible && watched && watched.pane === this.#paneId) {
+			const at = watched.row.getBoundingClientRect();
+			const box = scroller.getBoundingClientRect();
+			// Touching the edge counts as on screen, as it does for the observer: else, scrolled back, it would say nothing.
+			if (at.bottom < box.top || at.top > box.bottom) this.#measured(false, watched.pane);
+		}
 	};
 
 	/**
@@ -601,10 +684,25 @@ export class TimelineViewport {
 		try {
 			await host.client.loadOlder(room.id);
 		} catch {
+			this.#places.delete(place);
 			return; // The next scroll back tries again.
 		}
 		await tick();
 		this.#keepPlace(place);
+	}
+
+	/**
+	 * Runs `work`, which may load older items into the open pane (paging back to a message), and keeps the reader's
+	 * place as they land, as reading back does: where `work` ends without going anywhere, they are still where they were.
+	 */
+	async holdPlace<T>(work: () => Promise<T>): Promise<T> {
+		const place = this.#place();
+		try {
+			return await work();
+		} finally {
+			await tick();
+			this.#keepPlace(place);
+		}
 	}
 
 	/**
@@ -659,7 +757,10 @@ export class TimelineViewport {
 	/** Where the reader is in the open pane, before older items land above: `keepPlace` keeps them there after. */
 	#place(): Place | undefined {
 		const scroller = this.#messageScroll;
-		return scroller && { pane: this.#paneId, scroller, top: scroller.scrollTop, height: scroller.scrollHeight };
+		if (!scroller) return undefined;
+		const place: Place = { pane: this.#paneId, scroller, top: scroller.scrollTop, height: scroller.scrollHeight };
+		this.#places.add(place);
+		return place;
 	}
 
 	/**
@@ -669,6 +770,7 @@ export class TimelineViewport {
 	 * on to another room or thread would otherwise move that one.
 	 */
 	#keepPlace(place: Place | undefined): void {
+		if (place) this.#places.delete(place);
 		if (!place || !this.#shows(place.pane, place.scroller) || this.#stickToBottom) return;
 		const { scroller } = place;
 		scroller.scrollTop = place.top + (scroller.scrollHeight - place.height);

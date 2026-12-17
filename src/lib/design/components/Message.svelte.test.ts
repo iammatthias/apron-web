@@ -42,6 +42,32 @@ describe('a message row', () => {
 		dom.cleanup();
 	});
 
+	it('marks an edited message after its text, says who else edited it, and marks none while its text is still coming', () => {
+		const text = (row: Element) => row.querySelector('.ap-msg-text')!;
+		let row = render({ body: { html: '<p>one</p><p>two</p>', markdown: true }, edited: true, editedAt: new Date(2026, 10, 29, 15, 51, 7).getTime() }, {}, { testids: { edited: 'edited' } });
+		const mark = text(row).lastElementChild!;
+		expect(mark.getAttribute('data-testid')).toBe('edited');
+		expect(mark.className).toBe('ap-msg-edited');
+		expect(mark.getAttribute('title')).toBe('Edited · 2026-11-29 15:51:07');
+		// The row keeps the dot's spot clear: its text stops short of it, and its read receipts shift over.
+		expect(row.classList.contains('ap-msg-is-edited')).toBe(true);
+		// Its words are drawn by CSS, so copying the text leaves them out.
+		expect(text(row).textContent).toBe('onetwo');
+		dom.cleanup();
+		row = render({ editedBy: 'Bob' });
+		expect(text(row).querySelector('.ap-msg-edited-by > .ap-msg-edited-pill')?.getAttribute('data-by')).toBe('Bob');
+		dom.cleanup();
+		for (const live of [{ writing: true }, { waiting: true }]) {
+			row = render({ edited: true, editedBy: 'Bob', ...live });
+			expect(text(row).querySelector('.ap-msg-edited')).toBeNull();
+			expect(row.classList.contains('ap-msg-is-edited')).toBe(false);
+			dom.cleanup();
+		}
+		row = render();
+		expect(text(row).querySelector('.ap-msg-edited')).toBeNull();
+		expect(text(row).textContent).toBe('hi');
+	});
+
 	it('keeps its header to the name, handle, badges and time in that order', () => {
 		const row = render({ sender: { user_id: 'bart', name: 'Bartholomew Maximilian Featherstonehaugh-Cholmondeley', handle: 'bart', roles: ['admin', 'bot'] } });
 		const head = row.querySelector('header')!;
@@ -81,16 +107,23 @@ describe('a message row', () => {
 		expect(byText('Message unavailable')).not.toBeNull();
 	});
 
-	it('quotes the message it replies to, and jumps there', () => {
+	it('quotes the message it replies to, and jumps there, or to look for it when it isn’t loaded', () => {
 		const jump = vi.fn();
 		render({ reply: { id: '7', name: 'Bob', snippet: ['ping ', { user_id: 'ada', name: 'Ada', me: true }, ' and ', { roomId: 'ops', name: 'Ops', hash: true }] } }, { jump });
 		const quote = dom.button('Replying to Bob. Jump to their message');
 		expect(quote.textContent).toContain('ping @Ada and #Ops');
 		quote.click();
-		expect(jump).toHaveBeenCalledWith('7');
+		expect(jump).toHaveBeenCalledWith('7', expect.objectContaining({ reply: expect.objectContaining({ id: '7' }) }));
 		dom.unmount();
 		render({ reply: { id: '7', name: 'Bob', deleted: true } });
 		expect(dom.button('Replying to Bob. Jump to their message').textContent).toContain('Message deleted');
+		dom.unmount();
+		// Not loaded: the quote says so, and looks for it.
+		render({ reply: { id: '8', unloaded: true } }, { jump });
+		const unloaded = dom.button('Replying to a message that isn’t loaded. Find it');
+		expect(unloaded.textContent).toContain('Message not loaded');
+		unloaded.click();
+		expect(jump).toHaveBeenLastCalledWith('8', expect.objectContaining({ reply: { id: '8', unloaded: true } }));
 	});
 
 	it('shows a card for each link to a message, room or thread under its text, each the link, and leaves a click on one to the link', () => {
@@ -117,7 +150,7 @@ describe('a message row', () => {
 		expect(cards[1].querySelector('.ap-linkcard-id')!.textContent).toBe('r-8f2a');
 		expect(read(cards[2])).toEqual(['chat.example › Room · 1 member', '#Ops', 'All things ops']);
 		// Private as everywhere else a room is named: the lock beside its name.
-		expect(cards[2].querySelector('.ap-linkcard-title .ap-lock')!.getAttribute('aria-label')).toBe('Private');
+		expect(cards[2].querySelector('.ap-linkcard-title .ap-lock')!.getAttribute('aria-label')).toBe('Private room');
 		expect(cards[2].getAttribute('aria-label')).toBe('Room #Ops on chat.example. Open it');
 		// An untitled thread is "Untitled", its room_id in the tooltip.
 		expect(read(cards[3])).toEqual(['chat.example › #Ops › Thread · 1,200 members', 'Untitled']);
@@ -172,24 +205,12 @@ describe('a message row', () => {
 		expect(react).not.toHaveBeenCalled();
 	});
 
-	it('renders the editor in place of the body, for the row being edited, and no toolbar', () => {
-		const row = render({ editing: true, caps: ALL }, {}, { editor: dom.html('<textarea aria-label="Edit message"></textarea>') });
-		expect(dom.byRole('textbox', 'Edit message')).not.toBeNull();
-		expect(document.body.textContent).not.toContain('hi');
+	it('marks the row being edited, its text as sent, and shows no toolbar', () => {
+		const row = render({ editing: true, caps: ALL });
+		expect(row.classList).toContain('ap-msg-editing');
+		expect(document.body.textContent).toContain('hi');
 		engage(row);
 		expect(dom.queryByRole('toolbar', 'Message actions')).toBeNull();
-	});
-
-	it('leaves the keys and clicks of an editor\u2019s rich field to it: `x` is a letter, a shift-click and a room chip stay there', () => {
-		const beginSelect = vi.fn();
-		const openRoom = vi.fn();
-		render({ editing: true, caps: ALL }, { beginSelect, openRoom }, { editor: dom.html('<div role="textbox" aria-label="Edit message" contenteditable="plaintext-only">hi <span contenteditable="false" data-room-id="ops">#ops</span></div>') });
-		const field = dom.byRole('textbox', 'Edit message');
-		expect(dom.press(field, 'x')).toBe(true);
-		field.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
-		field.querySelector('[data-room-id]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-		expect(beginSelect).not.toHaveBeenCalled();
-		expect(openRoom).not.toHaveBeenCalled();
 	});
 
 	it('decorates the code blocks of a body that has some, again when it changes', () => {
@@ -202,6 +223,20 @@ describe('a message row', () => {
 		flushSync();
 		expect(code).toHaveBeenCalledTimes(2);
 		expect(cleanup).toHaveBeenCalledOnce();
+	});
+
+	it('decorates the code blocks again when the edited mark comes to a body that stays the same', () => {
+		const code = vi.fn();
+		const body = { html: '<pre><code>a</code></pre>', markdown: true, code: true };
+		const props = $state({ view: view({ body }), on: { code } });
+		dom.render(Message, props);
+		expect(code).toHaveBeenCalledOnce();
+		// A link preview removed, say: a later snapshot with the same text, so the mark comes and the body is drawn again.
+		props.view = view({ body, edited: true });
+		flushSync();
+		expect(code).toHaveBeenCalledTimes(2);
+		expect(code).toHaveBeenLastCalledWith(document.querySelector('pre')!.parentElement, false);
+		expect(document.querySelector('.ap-msg-text .ap-msg-edited')).not.toBeNull();
 	});
 
 	it('says Writing… under a body still arriving, and nothing once it is whole', () => {
@@ -334,7 +369,7 @@ describe('a message row’s toolbar', () => {
 		flushSync();
 		dom.button('Copy link to message').click();
 		await vi.waitFor(() => expect(dom.queryByRole('button', 'Link copied')).not.toBeNull());
-		// In the menu ⋯ opened, its row's icon turns to a check (ActionIcons') and its words to Copied.
+		// In the menu ⋯ opened, its row's icon turns to a check (Icons' check) and its words to Copied.
 		expect(dom.byRole('toolbar', 'Message actions').getAttribute('aria-orientation')).toBe('vertical');
 		expect(dom.button('Link copied').querySelector('path[d="M20 6 9 17l-5-5"]')).not.toBeNull();
 		expect(dom.button('Link copied').textContent).toBe('Copied');
@@ -342,6 +377,29 @@ describe('a message row’s toolbar', () => {
 		flushSync();
 		expect(dom.queryByRole('button', 'Link copied')).toBeNull();
 		expect(dom.button('More actions')).not.toBeNull();
+	});
+
+	it('offers Copy text below Copy link, for a message with text that isn\u2019t deleted', async () => {
+		vi.useFakeTimers();
+		const copyText = vi.fn(async () => true);
+		const row = render({ caps: { ...NONE, link: true }, body: { html: '<strong>hi</strong>', markdown: true } }, { copyText });
+		engage(row);
+		dom.button('More actions').click();
+		flushSync();
+		expect([...dom.byRole('toolbar', 'Message actions').querySelectorAll('button')].map(dom.nameOf)).toEqual(['Copy link to message', 'Copy text']);
+		dom.button('Copy text').click();
+		expect(copyText).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(dom.queryByRole('button', 'Text copied')).not.toBeNull());
+		expect(dom.button('Text copied').textContent).toBe('Copied');
+		row.remove();
+		for (const fields of [{ body: undefined }, { deleted: true }]) {
+			const other = render({ caps: { ...NONE, link: true }, body: { html: 'hi' }, ...fields }, { copyText });
+			engage(other);
+			dom.button('More actions').click();
+			flushSync();
+			expect(dom.queryByRole('button', 'Copy text')).toBeNull();
+			other.remove();
+		}
 	});
 
 	it('puts the rarer actions away when the link could not be copied', async () => {
@@ -507,7 +565,7 @@ describe('select gestures', () => {
 		dom.button('More actions').click();
 		flushSync();
 		expect(dom.byRole('toolbar', 'Message actions').getAttribute('aria-orientation')).toBe('vertical');
-		expect(buttons()).toEqual(['React', 'Reply to message', 'Start thread', 'Select message', 'Copy text', 'Copy link to message']);
+		expect(buttons()).toEqual(['React', 'Reply to message', 'Start thread', 'Select message', 'Copy link to message', 'Copy text']);
 		expect(dom.button('Reply to message').textContent).toBe('Reply');
 		expect(dom.button('Reply to message').classList.contains('ap-actions-row')).toBe(true);
 		expect(dom.button('Reply to message').querySelector('svg')).not.toBeNull();
@@ -646,6 +704,17 @@ describe('system messages', () => {
 		const row = render({ system: true, scope: 'private', sender: { user_id: '~private', name: 'System message to you (~private)' }, body: { html: '<pre><code>t</code></pre>', code: true } }, { code });
 		expect([row.dataset.scope, byText('System message to you (~private)') !== null]).toEqual(['private', true]);
 		expect(code).toHaveBeenCalledWith(expect.any(HTMLElement), true);
+		// Only a notice that can be put away has a ×.
+		expect(dom.queryByRole('button', 'Dismiss notice')).toBeNull();
+	});
+
+	it('puts a transient notice away from its ×, the time beside its title', () => {
+		const dismiss = vi.fn();
+		const row = render({ system: true, scope: 'private', timestamp: Date.UTC(2026, 10, 16, 14, 28), sender: { user_id: '~private', name: 'System message to you (~private)' }, body: { html: 'Unknown command' } }, { dismiss });
+		const head = row.querySelector('.ap-notice-head')!;
+		expect([...head.children].map((child) => child.getAttribute('class'))).toEqual(['lucide ap-icon', 'ap-notice-title', 'ap-notice-time', 'ap-iconbtn ap-notice-dismiss']);
+		dom.button('Dismiss notice').click();
+		expect(dismiss).toHaveBeenCalledWith(expect.objectContaining({ scope: 'private' }));
 	});
 });
 

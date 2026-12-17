@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { MediaCheck } from './sanitize';
+import { maskSpoilers } from './spoiler';
 import { toggleTask } from './task-list';
-import { markdownRoles, markdownText, renderBio, renderMarkdown, renderPlain, type EmojiResolver, type LinkResolver, type MentionResolver, mentionSegments, hasTaskItems } from './markdown';
+import { markdownRoles, markdownText, writtenRoles, renderBio, renderMarkdown, renderPlain, type EmojiResolver, type LinkResolver, type MentionResolver, mentionSegments, hasTaskItems } from './markdown';
 
 const resolve: MentionResolver = (id) => {
 	if (id === 'alice') return { kind: 'user', id, name: 'Alice Chen' };
@@ -25,9 +26,9 @@ describe('bidi embeddings and overrides (§3.5.2)', () => {
 
 describe('mentions (Appendix A.3)', () => {
 	it('renders a known user_id with the latest name, marking the viewer’s own chip', () => {
-		expect(renderMarkdown('Handing this to @alice.', resolve)).toBe('<p>Handing this to <button type="button" class="ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>.</p>\n');
+		expect(renderMarkdown('Handing this to @alice.', resolve)).toBe('<p>Handing this to <button type="button" class="ap-chip ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>.</p>\n');
 		// The viewer's own chip is marked.
-		expect(renderMarkdown('@guest_1 can you look?', resolve)).toContain('class="ap-mention ap-mention-me" data-user-id="guest_1"');
+		expect(renderMarkdown('@guest_1 can you look?', resolve)).toContain('class="ap-chip ap-mention ap-mention-me" data-user-id="guest_1"');
 	});
 
 	it('reads @ as a user only, so a room ID after @ stays text (Appendix A.3)', () => {
@@ -35,19 +36,19 @@ describe('mentions (Appendix A.3)', () => {
 	});
 
 	it('links #room IDs with a hash label, but leaves unknown or embedded hashtags alone', () => {
-		expect(renderMarkdown('see #ops.', resolve)).toContain('<button type="button" class="ap-mention ap-mention-room ap-mention-hash-room" data-room-id="ops" title="Open Ops &amp; Co">#Ops &amp; Co</button>.');
+		expect(renderMarkdown('see #ops.', resolve)).toContain('<button type="button" class="ap-chip ap-mention ap-mention-room ap-mention-hash-room" data-room-id="ops" title="Open Ops &amp; Co">#Ops &amp; Co</button>.');
 		expect(renderPlain('#nobody tag#ops', resolve)).toBe('#nobody tag#ops');
 		expect(renderMarkdown('`#ops`', resolve)).toBe('<p><code>#ops</code></p>\n');	});
 
 	it('links a thread by its all-digit ID, naming an untitled one’s ID on hover, and leaves numbers that name no room as text', () => {
 		const threads = (id: string) => (id === '1790473611343' ? { kind: 'room' as const, id, title: 'Deploy checklist' } : undefined);
 		expect(renderPlain('see #1790473611343, not #1.', undefined, threads)).toBe(
-			'see <button type="button" class="ap-mention ap-mention-room ap-mention-hash-room" data-room-id="1790473611343" title="Open Deploy checklist">#Deploy checklist</button>, not #1.'
+			'see <button type="button" class="ap-chip ap-mention ap-mention-room ap-mention-hash-room" data-room-id="1790473611343" title="Open Deploy checklist">#Deploy checklist</button>, not #1.'
 		);
 		// An untitled thread's ID is named on its chip's hover.
 		const untitled = (id: string) => (id === '1790473611343' ? { kind: 'room' as const, id, title: 'Untitled', untitled: true as const } : undefined);
 		expect(renderPlain('see #1790473611343', undefined, untitled)).toBe(
-			'see <button type="button" class="ap-mention ap-mention-room ap-mention-hash-room" data-room-id="1790473611343" title="Open Untitled (#1790473611343)">#Untitled</button>'
+			'see <button type="button" class="ap-chip ap-mention ap-mention-room ap-mention-hash-room" data-room-id="1790473611343" title="Open Untitled (#1790473611343)">#Untitled</button>'
 		);
 	});
 
@@ -71,7 +72,7 @@ describe('mentions (Appendix A.3)', () => {
 	});
 
 	it('ends an ID at its last letter, digit or _, and never reads a system identity as a mention', () => {
-		expect(renderPlain('ask @alice-- now', resolve)).toBe('ask <button type="button" class="ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>-- now');
+		expect(renderPlain('ask @alice-- now', resolve)).toBe('ask <button type="button" class="ap-chip ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>-- now');
 		expect(renderPlain('@alice: @alice+ @alice@', resolve).match(/data-user-id="alice"/g)).toHaveLength(3);
 		const any: MentionResolver = (id) => ({ kind: 'user', id, name: id });
 		expect(renderPlain('ask ~server or @~server', any)).toBe('ask ~server or @~server');
@@ -95,10 +96,10 @@ describe('mentions (Appendix A.3)', () => {
 		expect(renderMarkdown('`@alice` stays', resolve)).not.toContain('ap-mention');
 		expect(renderMarkdown('```\n@alice\n```', resolve)).not.toContain('ap-mention');
 		const html = renderMarkdown('[@alice](https://example.com/@alice)', resolve);
-		expect(html).toContain('<a href="https://example.com/@alice" rel="noreferrer noopener" target="_blank">');
+		expect(html).toContain('<a href="https://example.com/@alice" class="ap-link-labelled" rel="noreferrer noopener" target="_blank">');
 		expect(html).not.toContain('ap-mention');
 		// A plain body is escaped around its mentions, and without a resolver there are none.
-		expect(renderPlain('<b>@alice</b>', resolve)).toBe('&lt;b&gt;<button type="button" class="ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>&lt;/b&gt;');
+		expect(renderPlain('<b>@alice</b>', resolve)).toBe('&lt;b&gt;<button type="button" class="ap-chip ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>&lt;/b&gt;');
 		expect(renderMarkdown('@alice is here')).toBe('<p>@alice is here</p>\n');
 	});
 });
@@ -107,6 +108,9 @@ describe('the roles a message mentions', () => {
 	it('finds them where they render: outside code and links, once each, in order', () => {
 		expect(markdownRoles('@&mod and @&admin, again @&mod, not a@&ops nor @ada')).toEqual(['mod', 'admin']);
 		expect(markdownRoles('Type `@&admin` to reach them, or [@&ops](https://example.com)\n\n```\n@&mod\n```\n\n**@&oncall**')).toEqual(['oncall']);
+		// The quick scan finds them as written, code and links too, which markdownRoles then leaves out.
+		expect(writtenRoles('Type `@&admin` to reach them, or [@&ops](https://example.com) and @&admin again, not a@&b')).toEqual(['admin', 'ops']);
+		expect(writtenRoles('no roles here, @ada')).toEqual([]);
 		expect(markdownRoles('no roles here')).toEqual([]);
 	});
 });
@@ -155,20 +159,20 @@ describe('bare links', () => {
 			if (href === 'apron:?room=ops&user=alice') return { kind: 'user', href: 'apron:?server=wss://h/&room=ops&user=alice', label: '@Alice', title: 'Alice in #Ops & Co' };
 			return undefined;
 		};
-		const chip = '<a href="apron:?room=ops&amp;message=1" rel="noreferrer noopener" target="_blank" class="ap-mention ap-mention-room ap-linkchip ap-linkchip-message" title="A message in #Ops &amp; Co">Message<span class="ap-linkchip-detail"> in #Ops &amp; Co</span></a>';
+		const chip = '<a href="apron:?room=ops&amp;message=1" rel="noreferrer noopener" target="_blank" class="ap-chip ap-mention ap-mention-room ap-linkchip ap-linkchip-message" title="A message in #Ops &amp; Co">Message<span class="ap-linkchip-detail"> in #Ops &amp; Co</span></a>';
 		expect(renderPlain('see apron:?room=ops&message=1.', undefined, undefined, resolveLink)).toBe(`see ${chip}.`);
 		expect(renderMarkdown('see <apron:?room=ops&message=1>', undefined, undefined, resolveLink)).toBe(`<p>see ${chip}</p>\n`);
 		// The link under it is the one the resolver gives, where it gives one.
 		expect(renderMarkdown('apron:?room=ops&user=alice', undefined, undefined, resolveLink))
-			.toContain('<a href="apron:?server=wss://h/&amp;room=ops&amp;user=alice" rel="noreferrer noopener" target="_blank" class="ap-mention ap-linkchip" title="Alice in #Ops &amp; Co">@Alice</a>');
+			.toContain('<a href="apron:?server=wss://h/&amp;room=ops&amp;user=alice" rel="noreferrer noopener" target="_blank" class="ap-chip ap-mention ap-linkchip" title="Alice in #Ops &amp; Co">@Alice</a>');
 		// Another server's is no mention.
-		expect(renderPlain('apron:?server=wss://h/&room=ops', undefined, undefined, resolveLink)).toContain('class="ap-linkchip ap-linkchip-elsewhere" title="A room on h">h<span class="ap-linkchip-detail"> · Room</span></a>');
+		expect(renderPlain('apron:?server=wss://h/&room=ops', undefined, undefined, resolveLink)).toContain('class="ap-chip ap-linkchip ap-linkchip-elsewhere" title="A room on h">h<span class="ap-linkchip-detail"> · Room</span></a>');
 		// Its own text stays, as does code, and a link the resolver leaves.
 		expect(renderMarkdown('[that one](apron:?room=ops&message=1)', undefined, undefined, resolveLink)).toContain('>that one</a>');
 		expect(renderMarkdown('`apron:?room=ops&message=1`', undefined, undefined, resolveLink)).not.toContain('<a');
 		expect(renderPlain('apron:?room=other', undefined, undefined, resolveLink)).toBe(link('apron:?room=other'));
 		// An autolink whose href Markdown percent-encodes, but not its text, is still its own URL.
-		expect(renderMarkdown('<https://link.apron.chat/#room=général>', undefined, undefined, resolveLink)).toContain('class="ap-mention ap-mention-room ap-linkchip ap-linkchip-room" title="Open">général</a>');
+		expect(renderMarkdown('<https://link.apron.chat/#room=général>', undefined, undefined, resolveLink)).toContain('class="ap-chip ap-mention ap-mention-room ap-linkchip ap-linkchip-room" title="Open">général</a>');
 	});
 
 	it('leaves trailing punctuation and an unmatched closing paren out', () => {
@@ -183,15 +187,31 @@ describe('bare links', () => {
 	});
 
 	it('leaves links, code, other schemes and bare schemes alone', () => {
-		expect(renderMarkdown('[docs](https://example.com)')).toBe('<p><a href="https://example.com" rel="noreferrer noopener" target="_blank">docs</a></p>\n');
+		expect(renderMarkdown('[docs](https://example.com)')).toBe('<p><a href="https://example.com" class="ap-link-labelled" rel="noreferrer noopener" target="_blank">docs</a></p>\n');
 		expect(renderMarkdown('`https://example.com`')).toBe('<p><code>https://example.com</code></p>\n');
 		expect(renderMarkdown('```\nhttps://example.com\n```')).not.toContain('<a ');
 		expect(renderPlain('javascript:alert(1) ftp://example.com https://')).not.toContain('<a ');
 	});
 
 	it('opens markdown links and autolinks in a new tab too', () => {
-		expect(renderMarkdown('[docs](https://example.com "Docs")')).toBe('<p><a href="https://example.com" title="Docs" rel="noreferrer noopener" target="_blank">docs</a></p>\n');
+		expect(renderMarkdown('[docs](https://example.com "Docs")')).toBe('<p><a href="https://example.com" title="Docs" class="ap-link-labelled" rel="noreferrer noopener" target="_blank">docs</a></p>\n');
 		expect(renderMarkdown('<https://example.com>')).toBe(`<p>${link('https://example.com')}</p>\n`);
+	});
+
+	it('colours a link whose text is not simply where it goes', () => {
+		const labelled = (href: string, text: string) => `<a href="${href}" class="ap-link-labelled" rel="noreferrer noopener" target="_blank">${text}</a>`;
+		// Written [label](href), even with its URL for a label: the text is the writer's, not the link's.
+		expect(renderMarkdown('[https://example.com](https://example.com)')).toBe(`<p>${labelled('https://example.com', 'https://example.com')}</p>\n`);
+		// A host in another script, sent as punycode, written in Unicode or as punycode, bare or as an autolink.
+		expect(renderPlain('https://y\u043Eutube.com/a')).toBe(labelled('https://y\u043Eutube.com/a', 'https://y\u043Eutube.com/a'));
+		expect(renderPlain('https://xn--yutube-wqf.com/a')).toBe(labelled('https://xn--yutube-wqf.com/a', 'https://xn--yutube-wqf.com/a'));
+		expect(renderMarkdown('<https://y\u043Eutube.com/a>')).toBe(`<p>${labelled('https://xn--yutube-wqf.com/a', 'https://y\u043Eutube.com/a')}</p>\n`);
+		expect(renderMarkdown('<https://xn--yutube-wqf.com/a>')).toContain(' class="ap-link-labelled"');
+		expect(renderMarkdown('<mailto:ann@xn--mnchen-3ya.de>')).toContain(' class="ap-link-labelled"');
+		// A user name in front of the host: it reads as one site and opens another.
+		expect(renderPlain('https://bank.example@evil.example/')).toBe(labelled('https://bank.example@evil.example/', 'https://bank.example@evil.example/'));
+		// A URL that shows where it goes stays a plain link: bare, autolinked, or with an @ after its host.
+		for (const text of ['https://example.com/@alice', '<https://example.com/é?q=1>', '<ann@example.com>', 'apron:?room=ops']) expect(renderMarkdown(text), text).not.toContain(' class="ap-link-labelled"');
 	});
 
 	it('does not turn an @ inside a URL into a mention', () => {
@@ -247,7 +267,7 @@ describe('images (§5.5)', () => {
 			'<p><a href="https://tracker.example/p.gif" target="_blank" rel="noreferrer noopener" title="Hi">pixel</a> and <a href="https://tracker.example/q.gif" target="_blank" rel="noreferrer noopener">https://tracker.example/q.gif</a></p>\n'
 		);
 		// Linked, as a reference, or in a link: never a link in a link.
-		expect(shown('[![badge](https://tracker.example/b.svg)](https://example.com)')).toBe('<p><a href="https://example.com" rel="noreferrer noopener" target="_blank">badge</a></p>\n');
+		expect(shown('[![badge](https://tracker.example/b.svg)](https://example.com)')).toBe('<p><a href="https://example.com" class="ap-link-labelled" rel="noreferrer noopener" target="_blank">badge</a></p>\n');
 		expect(shown('![ref][r]\n\n[r]: https://tracker.example/r.png')).not.toContain('<img');
 	});
 
@@ -395,7 +415,7 @@ describe('emoji', () => {
 	});
 
 	it('keeps mentions working beside emoji', () => {
-		expect(renderPlain('🎉@alice', resolve)).toBe(`${emoji('🎉')}<button type="button" class="ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>`);
+		expect(renderPlain('🎉@alice', resolve)).toBe(`${emoji('🎉')}<button type="button" class="ap-chip ap-mention" data-user-id="alice" title="@alice">@Alice Chen</button>`);
 	});
 });
 
@@ -434,7 +454,7 @@ describe('custom emoji in text (ext:emoji)', () => {
 
 	it('keeps a mention that runs into a key a mention, and the key after a space an image', () => {
 		const people: MentionResolver = (id) => (id === 'ada' ? { kind: 'user', id, name: 'Ada' } : undefined);
-		expect(renderPlain('@ada :a:', people, undefined, undefined, emoji, any)).toBe(`<button type="button" class="ap-mention" data-user-id="ada" title="@ada">@Ada</button> ${img(':a:')}`);
+		expect(renderPlain('@ada :a:', people, undefined, undefined, emoji, any)).toBe(`<button type="button" class="ap-chip ap-mention" data-user-id="ada" title="@ada">@Ada</button> ${img(':a:')}`);
 	});
 
 	it('lets no other style through the sanitizer', () => {
@@ -464,13 +484,19 @@ describe('role mentions (@&role)', () => {
 	});
 
 	it('renders a role as a chip that only reads, showing @role', () => {
-		expect(renderPlain('hey @&mods.', resolve)).toBe('hey <span class="ap-mention ap-mention-role" title="Everyone with the role mods">@mods</span>.');
+		expect(renderPlain('hey @&mods.', resolve)).toBe('hey <span class="ap-chip ap-mention ap-mention-role" title="Everyone with the role mods">@mods</span>.');
+	});
+
+	it('leaves @&role as text for a resolver whose roles are another server’s (roles: false)', () => {
+		const elsewhere = Object.assign((id: string) => resolve(id), { roles: false as const });
+		expect(mentionSegments('ping @&mods and @alice', elsewhere)).toEqual(['ping @&mods and ', { target: { kind: 'user', id: 'alice', name: 'Alice Chen' }, hash: false }]);
+		expect(renderPlain('hey @&mods.', elsewhere)).toBe('hey @&amp;mods.');
 	});
 });
 
 describe('role mentions in Markdown', () => {
 	it('chips @&role in rendered Markdown, but not inside code', () => {
-		expect(renderMarkdown('**@&mods** `@&mods`', resolve)).toContain('<strong><span class="ap-mention ap-mention-role" title="Everyone with the role mods">@mods</span></strong> <code>@&amp;mods</code>');
+		expect(renderMarkdown('**@&mods** `@&mods`', resolve)).toContain('<strong><span class="ap-chip ap-mention ap-mention-role" title="Everyone with the role mods">@mods</span></strong> <code>@&amp;mods</code>');
 	});
 });
 
@@ -531,5 +557,45 @@ describe('hasTaskItems', () => {
 		expect(hasTaskItems('- > [ ] x')).toBe(false);
 		expect(hasTaskItems('[ ] not in a list')).toBe(false);
 		expect(hasTaskItems('- [ ]x')).toBe(false);
+	});
+});
+
+describe('spoilers', () => {
+	const SPAN = '<span class="ap-spoiler" tabindex="0" role="button" aria-label="Spoiler" title="Spoiler">';
+
+	it('hides `||text||` behind a button named only Spoiler', () => {
+		expect(renderMarkdown('The butler ||did it||.')).toBe(`<p>The butler ${SPAN}did it</span>.</p>\n`);
+	});
+
+	it('nests with emphasis, links, code and mentions, and with itself', () => {
+		expect(renderMarkdown('**||bold||** ||*it*|| ||`code`||')).toContain(`<strong>${SPAN}bold</span></strong> ${SPAN}<em>it</em></span> ${SPAN}<code>code</code></span>`);
+		expect(renderMarkdown('||see [here](https://example.com)||')).toContain(`${SPAN}see <a href="https://example.com"`);
+		expect(renderMarkdown('||@alice||', resolve)).toContain(`${SPAN}<button type="button" class="ap-chip ap-mention" data-user-id="alice"`);
+		expect(renderMarkdown('||a ||b|| c||')).toContain(`${SPAN}a ${SPAN}b</span> c</span>`);
+	});
+
+	it('leaves bars that open or close nothing as text: spaced, single, unmatched, escaped, or in code', () => {
+		for (const source of ['a || b', 'a | b', '||open', 'shut||', '\\||no\\||', '`||code||`', '||\n||']) {
+			expect(renderMarkdown(source), source).not.toContain('ap-spoiler');
+		}
+		expect(renderMarkdown('|||odd|||')).toContain(`|${SPAN}odd</span>|`);
+	});
+
+	it('keeps table cells apart, where a spoiler needs its bars escaped', () => {
+		const html = renderMarkdown('| a | b |\n|---|---|\n| \\|\\|x\\|\\| | y |');
+		expect(html).toContain(`<td>${SPAN}x</span></td>`);
+		expect(html).toContain('<td>y</td>');
+	});
+
+	it('shows none of a spoiler in plain text, however long it was', () => {
+		expect(markdownText('The butler ||did **it**|| and ||a ||b|| c||.')).toBe('The butler ▒▒▒▒▒ and ▒▒▒▒▒.');
+		expect(markdownText('a || b')).toBe('a || b');
+	});
+});
+
+describe('maskSpoilers', () => {
+	it('hides spoilers in Markdown as written, and leaves bars that hide nothing', () => {
+		expect(maskSpoilers('||a|| and ||b c|| then a || b')).toBe('▒▒▒▒▒ and ▒▒▒▒▒ then a || b');
+		expect(maskSpoilers('no bars')).toBe('no bars');
 	});
 });

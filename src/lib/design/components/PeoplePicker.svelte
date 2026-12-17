@@ -3,6 +3,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import Avatar from './Avatar.svelte';
+	import { composing } from './compose';
 	import type { PickPerson } from './types';
 
 	/**
@@ -79,6 +80,8 @@
 	}
 
 	function keydown(event: KeyboardEvent): void {
+		// Enter or an arrow that an input method is using confirms or picks its text, not a person.
+		if (composing(event)) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			if (!people.length) return;
 			event.preventDefault();
@@ -102,7 +105,7 @@
 		{#each chosen as person (person.user_id)}
 			<span class="ap-pick-chip">
 				<Avatar name={person.name || person.user_id} src={person.src} hue={person.hue} size="sm" />
-				<bdi class="ap-pick-chip-name">{person.name || person.user_id}</bdi>
+				<bdi class="ap-pick-chip-name ap-pill-label">{person.name || person.user_id}</bdi>
 				<button type="button" class="ap-iconbtn ap-iconbtn-round ap-pick-chip-remove" aria-label="Remove {person.name || person.user_id}" disabled={busy} onclick={() => { onremove?.(person.user_id); input?.focus(); }}><X size={12} aria-hidden="true" /></button>
 			</span>
 		{/each}

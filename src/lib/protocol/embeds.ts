@@ -6,6 +6,9 @@
  * links may point anywhere `http(s)`.
  */
 
+import type { UploadFile } from './client-types';
+import type { Embed } from './types';
+import { routedLiveFetch } from './live-text';
 import { withoutBidiOverrides } from './plain-text';
 
 /** The HTTP origin of a WebSocket server URL (`wss://chat.example/ws` → `https://chat.example`). */
@@ -91,14 +94,21 @@ export function safeAvatar(value: unknown, origin: string | undefined): string |
 	return link?.startsWith('https:') ? link : undefined;
 }
 
+/** The pending upload embeds `files` go out as, each under its title or the file's name (§4.8.4). */
+export function uploadEmbeds(files: readonly UploadFile[]): Embed[] {
+	return files.map(({ file, title = file.name }) => ({ kind: 'upload', ...(title ? { title } : {}) }));
+}
+
 /**
  * Writes a file to an embed's `write_url` (§4.8.3). Reports upload
  * progress where the platform can (XMLHttpRequest); resolves when the server
  * accepted the content.
  */
 export function writeEmbed(writeUrl: string, file: Blob, onProgress?: (progress: number) => void, signal?: AbortSignal): Promise<void> {
-	if (typeof XMLHttpRequest === 'undefined') {
-		return fetch(writeUrl, {
+	// Where writes are routed (the preview, which has no network: `setLiveFetch`), or there's no XHR: a plain PUT.
+	const routed = routedLiveFetch();
+	if (typeof XMLHttpRequest === 'undefined' || routed) {
+		return (routed ?? fetch)(writeUrl, {
 			method: 'PUT',
 			body: file,
 			...(file.type ? { headers: { 'Content-Type': file.type } } : {}),
@@ -123,7 +133,7 @@ export function writeEmbed(writeUrl: string, file: Blob, onProgress?: (progress:
 				reject(new WriteError(request.status));
 			}
 		};
-		request.onerror = () => reject(new Error('The upload did not reach the server'));
+		request.onerror = () => reject(new Error('The upload didn’t reach the server'));
 		request.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
 		signal?.addEventListener('abort', () => request.abort(), { once: true });
 		request.send(file);
@@ -140,7 +150,7 @@ export class WriteError extends Error {
 /** Only the standard meanings of a status (RFC 9110): what else a server means by one is its own. */
 function writeError(status: number): string {
 	if (status === 413) return 'The file is larger than this server accepts';
-	if (status === 415) return 'The server does not accept this type of file';
+	if (status === 415) return 'This server doesn’t take this type of file';
 	return `The server refused the upload (${status})`;
 }
 

@@ -1,10 +1,11 @@
 <script lang="ts">
+	import PendingCounts from './PendingCounts.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import type { ClassValue } from 'svelte/elements';
 	import Faces from './Faces.svelte';
 	import FoldPill from './FoldPill.svelte';
 	import RoomRow from './RoomRow.svelte';
-	import type { Face } from './types';
+	import type { Face, Federation } from './types';
 	import UnreadCount from './UnreadCount.svelte';
 	import { roomName } from './util';
 
@@ -20,6 +21,11 @@
 		topic?: string;
 		/** `private: true` (§4.2.4): a lock beside the name */
 		private?: boolean;
+		/**
+		 * How it is shared with other servers (`ext:remote`): a globe after the name (and lock) saying so in its words,
+		 * "Shared host · with b.example": an outlined globe for a room hosted here, a shaded one for one hosted elsewhere (`remote`).
+		 */
+		federation?: Pick<Federation, 'text' | 'remote'>;
 		/** Who a private room is with, before its name: one person's face with their status, or two of a group's (Faces). */
 		faces?: Face[];
 		/**
@@ -33,6 +39,10 @@
 		mentions?: number;
 		/** The open room: a neutral fill and an accent bar at its left, so it never reads as unread or a mention. */
 		active?: boolean;
+		/** How many of your actions in it and its threads couldn't send and need you (`PendingCounts`). */
+		pending?: number;
+		/** Its pending count was pressed: to the oldest. */
+		onpending?: () => void;
 		/** Its history is still loading: a … at the end of its row. */
 		loading?: boolean;
 		onselect?: () => void;
@@ -55,7 +65,7 @@
 		/** Classes for the row's button, added to its own. */
 		class?: ClassValue;
 	}
-	let { room, name, topic, private: isPrivate, faces, muted = false, unread, mentions, active, loading, onselect, onleave, onnewthread, onexpand, listed, title, keyshortcuts, unreadTestid, newThreadTestid, expandTestid, class: className }: Props = $props();
+	let { room, name, topic, private: isPrivate, federation, faces, muted = false, unread, mentions, pending, onpending, active, loading, onselect, onleave, onnewthread, onexpand, listed, title, keyshortcuts, unreadTestid, newThreadTestid, expandTestid, class: className }: Props = $props();
 	const shown = $derived(roomName(name, room));
 
 	/** The … goes once it has unfolded the threads: keyboard focus moves to the row's button rather than dropping to the page. */
@@ -69,13 +79,14 @@
 {#snippet lines()}{#if topic}<span class="ap-room-topic">{topic}</span>{/if}{/snippet}
 {#snippet start()}
 	<span class="ap-room-ends">
+		{#if pending}<PendingCounts failed={pending} label={shown} onopen={onpending} />{/if}
 		{#if onexpand}<FoldPill label="Show all threads in {shown}" title="Show all threads" testid={expandTestid} onclick={expand} />{/if}
 		{#if onnewthread}<button type="button" class="ap-iconbtn ap-room-new" data-testid={newThreadTestid} aria-label="New thread in {shown}" title="New thread" onclick={onnewthread}><Plus size={16} aria-hidden="true" /></button>{/if}
 	</span>
 {/snippet}
 
 <RoomRow
-	{room} noun="room" label={shown} private={isPrivate} {muted} {active} {listed} {title} {onselect} {onleave} {keyshortcuts} lead={faces?.length ? lead : undefined} {lines} start={onnewthread || onexpand ? start : undefined}
+	{room} noun="room" label={shown} private={isPrivate} {federation} {muted} {active} {listed} {title} {onselect} {onleave} {keyshortcuts} lead={faces?.length ? lead : undefined} {lines} start={onnewthread || onexpand || pending ? start : undefined}
 	class={[(mentions || (unread && !muted)) && 'ap-room-unread', faces?.length && 'ap-room-faced', className]}
 >
 	<UnreadCount unread={unread ?? 0} mentions={mentions ?? 0} noun="message" testid={unreadTestid} />

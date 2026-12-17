@@ -145,19 +145,91 @@ describe('RoomHeader', () => {
 	});
 
 	it('shows who a private room is with before its name, one face with its status or two of a group, not in a thread', () => {
-		let header = render({ room: 'p1', name: 'Bob', private: true, faces: [{ user_id: 'bob', name: 'Bob', status: 'online' }], topic: 'Online · only you and Bob can see this room' });
+		let header = render({ room: 'p1', name: 'Bob', private: true, faces: [{ user_id: 'bob', name: 'Bob', status: 'online' }], topic: 'Private room – only you and Bob can see this room' });
 		const faces = header.querySelector('.ap-faces')!;
 		expect(faces.nextElementSibling?.classList.contains('ap-roomhead-text')).toBe(true);
 		expect(faces.getAttribute('aria-hidden')).toBe('true');
 		expect(faces.querySelector('.ap-presence')).not.toBeNull();
 		expect(header.querySelector('h1')?.textContent).toBe('Bob');
-		expect(sub()).toEqual(['Online · only you and Bob can see this room']);
+		expect(sub()).toEqual(['Private room – only you and Bob can see this room']);
 		dom.unmount();
 		header = render({ room: 'p2', name: 'Dev, Mira', private: true, faces: [{ user_id: 'dev' }, { user_id: 'mira' }, { user_id: 'bob' }] });
 		expect(header.querySelectorAll('.ap-faces-group .ap-avatar')).toHaveLength(2);
 		dom.unmount();
 		header = render({ room: 'p2', name: 'Dev, Mira', private: true, faces: [{ user_id: 'dev' }], thread: 't1', threadName: 'Plans' });
 		expect(header.querySelector('.ap-faces')).toBeNull();
+	});
+
+	it('brings the description back from a click anywhere on the name or topic, but not from the thread’s crumb', () => {
+		render({ topic: 'Deploys' });
+		expect(document.querySelector('.ap-roomhead-text')?.classList.contains('ap-roomhead-text-opens')).toBe(false);
+		dom.unmount();
+		const ondescription = vi.fn();
+		render({ topic: 'Deploys', ondescription });
+		const text = document.querySelector<HTMLElement>('.ap-roomhead-text')!;
+		expect(text.classList.contains('ap-roomhead-text-opens')).toBe(true);
+		document.querySelector<HTMLElement>('.ap-roomhead-name')!.click();
+		byText('Deploys').click();
+		text.click();
+		expect(ondescription).toHaveBeenCalledTimes(3);
+		dom.unmount();
+		ondescription.mockClear();
+		const onroom = vi.fn();
+		render({ thread: 'deploy', threadName: 'Deploy', onroom, ondescription });
+		dom.button('Back to room').click();
+		expect([onroom, ondescription].map((fn) => fn.mock.calls.length)).toEqual([1, 0]);
+		document.querySelector<HTMLElement>('.ap-roomhead-name bdi')!.click();
+		expect(ondescription).toHaveBeenCalledOnce();
+	});
+
+	it('reading the description over the pane, offers Edit and × in place of the room’s own buttons, and marks a draft', () => {
+		const onedit = vi.fn();
+		const onclose = vi.fn();
+		render({ topic: 'Deploys', onmemberlist: () => {}, onleave: () => {}, canJoin: true, onjoin: () => {}, muted: 'until 14:30', onunmute: () => {}, descriptionDraft: true, reading: { onedit, onclose }, ondescription: onclose });
+		expect(sub()).toEqual([]);
+		// The header holds only the description's own buttons: not the ⋯ menu, Join, Unmute or the member list's toggle.
+		expect(['Room actions', 'Join room', 'Unmute room', 'Show member list'].map((name) => dom.queryByRole('button', name))).toEqual([null, null, null, null]);
+		dom.button('Edit room, unsaved draft').click();
+		dom.button('Close description').click();
+		expect([onedit, onclose].map((fn) => fn.mock.calls.length)).toEqual([1, 1]);
+		// The name that opened it shuts it again.
+		const text = document.querySelector<HTMLElement>('.ap-roomhead-text')!;
+		expect([text.classList.contains('ap-roomhead-text-opens'), text.title]).toEqual([true, 'Close the room description']);
+		document.querySelector<HTMLElement>('.ap-roomhead-name')!.click();
+		expect(onclose).toHaveBeenCalledTimes(2);
+		dom.unmount();
+		// Without cap `rooms`, × alone.
+		render({ reading: { onclose } });
+		expect([...document.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual(['Close description']);
+	});
+
+	it('editing, makes the title a field (Enter saves, Escape cancels), says it’s a draft or why it didn’t save, and offers Cancel and Save', () => {
+		const ontitle = vi.fn();
+		const onsave = vi.fn();
+		const oncancel = vi.fn();
+		const editing = { title: 'Ops', ontitle, draft: true, saving: false, onsave, oncancel };
+		render({ onback: () => {}, onmemberlist: () => {}, editing });
+		const title = dom.byRole<HTMLInputElement>('textbox', 'Room title');
+		expect([title.value, title.maxLength]).toEqual(['Ops', 120]);
+		// Out of the way while editing: the back arrow, the member list's toggle, the ⋯ menu.
+		expect([dom.queryByRole('button', 'Back to rooms'), dom.queryByRole('button', 'Show member list')]).toEqual([null, null]);
+		expect(document.querySelector('.ap-roomhead-draft')?.textContent).toBe('Unsaved draft');
+		title.value = 'Ops room';
+		title.dispatchEvent(new Event('input', { bubbles: true }));
+		expect(ontitle).toHaveBeenLastCalledWith('Ops room');
+		dom.press(title, 'Enter');
+		dom.press(title, 'Escape');
+		dom.button('Save').click();
+		dom.button('Cancel').click();
+		expect([onsave, oncancel].map((fn) => fn.mock.calls.length)).toEqual([2, 2]);
+		dom.unmount();
+		render({ thread: 'deploy', threadName: 'Deploy', name: 'Ops', editing: { ...editing, draft: false, saving: true, error: 'Not allowed' } });
+		expect(dom.byRole<HTMLInputElement>('textbox', 'Thread title').disabled).toBe(true);
+		expect(document.querySelector('[role="alert"]')?.textContent).toBe('Not allowed');
+		expect(document.querySelector('.ap-roomhead-draft')).toBeNull();
+		expect(dom.button('Saving…').disabled).toBe(true);
+		// A thread keeps its room before its title.
+		expect(dom.button('Back to room').textContent).toBe('Ops');
 	});
 
 	it('takes a class on the header beside its own', () => {

@@ -1,10 +1,12 @@
 <script lang="ts">
 	import BellOff from '@lucide/svelte/icons/bell-off';
-	import DoorOpen from '@lucide/svelte/icons/door-open';
+	import Globe from '@lucide/svelte/icons/globe';
 	import Lock from '@lucide/svelte/icons/lock';
 	import LogIn from '@lucide/svelte/icons/log-in';
+	import LogOut from '@lucide/svelte/icons/log-out';
 	import type { Snippet } from 'svelte';
 	import type { ClassValue } from 'svelte/elements';
+	import type { Federation } from './types';
 
 	/**
 	 * The row RoomItem and ThreadItem share (not exported): the button with the name, a lock when private, what goes
@@ -21,6 +23,11 @@
 		label: string;
 		tip?: string;
 		private?: boolean;
+		/**
+		 * How it is shared with other servers (`ext:remote`): a globe after the name (and lock) saying so in its words,
+		 * "Shared host · with b.example": an outlined globe for a room hosted here, a shaded one for one hosted elsewhere (`remote`).
+		 */
+		federation?: Pick<Federation, 'text' | 'remote'>;
 		/** Muted (§4.5 `mute` with its `room_id`): a bell-off at the end of the row, before its count or time. */
 		muted?: boolean;
 		active?: boolean;
@@ -47,10 +54,12 @@
 		children?: Snippet;
 		/** After the button, where it has no door: the open room's +. */
 		start?: Snippet;
+		/** Beside the row's own buttons in a framed row, such as its PendingCounts. */
+		trail?: Snippet;
 		/** The keys that act on the row besides picking it, for assistive tech (`aria-keyshortcuts`), such as moving it. */
 		keyshortcuts?: string;
 	}
-	let { room, noun, label, tip, private: isPrivate, muted, active, nested, framed, listed = false, title, onselect, onleave, onjoin, lead, lines, children, start, keyshortcuts, class: className }: Props = $props();
+	let { room, noun, label, tip, private: isPrivate, federation, muted, active, nested, framed, listed = false, title, onselect, onleave, onjoin, lead, lines, children, start, trail, keyshortcuts, class: className }: Props = $props();
 	const thread = $derived(noun === 'thread');
 </script>
 
@@ -62,7 +71,7 @@
 		class={['ap-room', nested && 'ap-room-nested', active && 'ap-room-active', className]} onclick={onselect}
 	>
 		{@render lead?.()}
-		<span class="ap-room-text"><span class="ap-room-name"><span class="ap-room-label" title={tip}>{label}</span>{#if isPrivate}<Lock class="ap-lock" role="img" aria-label="Private" />{/if}</span>{@render lines?.()}</span>
+		<span class="ap-room-text"><span class="ap-room-name"><span class="ap-room-label" title={tip}>{label}</span>{#if isPrivate || federation}{#if isPrivate}<span class="ap-lock" role="img" aria-label="Private room" title="Private room"><Lock class="ap-inline-icon" aria-hidden="true" /></span>{/if}{#if federation}<span class={['ap-shared', federation.remote && 'ap-shared-remote']} role="img" aria-label={federation.text} title={federation.text}><Globe class="ap-inline-icon" aria-hidden="true" /></span>{/if}{/if}</span>{@render lines?.()}</span>
 		{#if muted}<BellOff class="ap-muted" role="img" aria-label="Muted" />{/if}
 		{@render children?.()}
 	</button>
@@ -71,8 +80,9 @@
 {#if framed || onjoin || onleave}
 	<div class={['ap-roomrow', nested && 'ap-roomrow-nested', active && 'ap-roomrow-active']}>
 		{@render row()}
+		{@render trail?.()}
 		{#if onleave}
-			<button type="button" class="ap-iconbtn ap-room-exit" data-leave={room} title="Leave {noun}" aria-label="Leave {label}" onclick={onleave}><DoorOpen size={15} aria-hidden="true" /></button>
+			<button type="button" class="ap-iconbtn ap-room-exit" data-leave={room} title="Leave {noun}" aria-label="Leave {label}" onclick={onleave}><LogOut size={15} aria-hidden="true" /></button>
 		{/if}
 		{#if onjoin}
 			<button type="button" class="ap-iconbtn ap-room-join" data-join={room} title="Join {noun}" aria-label="Join {label}" onclick={onjoin}><LogIn size={15} aria-hidden="true" /></button>

@@ -1,12 +1,22 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { ClassValue } from 'svelte/elements';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import TextAlignStart from '@lucide/svelte/icons/text-align-start';
 	import X from '@lucide/svelte/icons/x';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import { fades } from './fades';
+
 	/**
-	 * A room's or thread's `description` (§3.4), pinned under the header: rendered + sanitized Markdown as `children`,
-	 * or plain `description`, beside the description icon in a column of its own. It previews three lines, fading out where
-	 * it's cut; a click on the text opens the rest and folds it again, and × (`ondismiss`) puts it away.
+	 * A room's or thread's `description` (§3.4), its first lines under the header as the conversation opens, until it is
+	 * read whole or put away: rendered + sanitized Markdown as `children` (its own `.ap-msg-text`), or plain `description`,
+	 * set as a document (`.ap-doc`) in the column its DescriptionSheet reads in, on the sheet's raised ground, as the sheet
+	 * folded, the description icon in its top left corner as × is in its top right. Four lines (six on a phone, which is
+	 * narrower). Cut off, its text runs on under its foot, a bar fading into it, with Read all there; then the whole of it
+	 * is what opens the rest (`onexpand`): it lifts a shade under the pointer, and a click on it (not on a link or a
+	 * mention, nor the end of selecting its text) opens it, Read all being the keyboard's way. Not cut off, it is all there
+	 * is to read: no foot, and a click on it does nothing. A pencil beside × edits it (`onedit`), × puts it away
+	 * (`ondismiss`). An edit of it not saved yet says so (`draft`), and takes it up (`ondraft`).
 	 */
 	interface Props {
 		description?: string;
@@ -15,55 +25,55 @@
 		label?: string;
 		/** Offer × to put the description away. */
 		ondismiss?: () => void;
+		/** Cut off, open the whole description, from Read all or a click on it: called with the click (`detail` 0 from the keyboard). */
+		onexpand?: (event: MouseEvent) => void;
+		/** Offer the pencil beside × to edit the description. */
+		onedit?: () => void;
+		/** The pencil shows but can't be pressed yet (the room isn't ready), so the text keeps its place. */
+		editDisabled?: boolean;
+		/** Hears whether its first lines are cut off, as measured and as that changes. */
+		onclip?: (clipped: boolean) => void;
+		/** An edit of the description is kept as a draft: Unsaved draft, which takes it up (`ondraft`). */
+		draft?: boolean;
+		ondraft?: () => void;
 		/** Classes for its `<section>`, added to its own. */
 		class?: ClassValue;
 	}
-	let { description, children, label = 'Thread description', ondismiss, class: className }: Props = $props();
-	let expanded = $state(false);
-	let boxHeight = $state(0);
-	let textHeight = $state(0);
-	/** The text runs past the three-line preview, so a click has more to show (and, once open, folds it again). */
-	let overflows = $derived(expanded || textHeight > boxHeight + 1);
+	let { description, children, label = 'Thread description', ondismiss, onexpand, onedit, editDisabled = false, onclip, draft = false, ondraft, class: className }: Props = $props();
+	/** More of it than its first lines show: Read all at its foot, over its last lines, faded; and it opens the whole. */
+	let clipped = $state(false);
+	let opens = $derived(Boolean(onexpand) && clipped);
+	/** Unsaved draft shows: a row is kept for it at its foot. */
+	let drafted = $derived(draft && Boolean(ondraft));
 
-	/**
-	 * The box's height and its text's, whenever either changes. Read as a ResizeObserver reports them, after the
-	 * browser has laid out the frame, so reading them never lays the page out early (as `bind:clientHeight` does on
-	 * mount); the clipped state lands before that frame paints.
-	 */
-	function heights(box: HTMLElement): (() => void) | undefined {
-		const text = box.firstElementChild;
-		if (typeof ResizeObserver === 'undefined' || !(text instanceof HTMLElement)) return;
-		const observer = new ResizeObserver(() => {
-			boxHeight = box.clientHeight;
-			textHeight = text.offsetHeight;
-		});
-		observer.observe(box, { box: 'border-box' });
-		observer.observe(text, { box: 'border-box' });
-		return () => observer.disconnect();
-	}
-
-	/** A click on the text opens or folds it, but not one on a link or mention, nor the end of selecting text. */
+	/** Cut off, a click on it opens the whole, but not one on a link, a mention or a button, nor the end of selecting text. */
 	function click(event: MouseEvent): void {
-		if (!overflows || (event.target as Element | null)?.closest('a, button, [data-room-id]')) return;
+		if (!onexpand || !clipped || (event.target as Element | null)?.closest('a, button, [data-room-id]')) return;
 		if (window.getSelection()?.toString()) return;
-		expanded = !expanded;
+		onexpand(event);
 	}
 </script>
 
-<section aria-label={label} class={['ap-description', ondismiss && 'ap-description-closable', className]}>
+<!-- Cut off, the pointer opens it from anywhere on it; the keyboard has Read all, and the header's Description. -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<section aria-label={label} class={['ap-description', opens && 'ap-description-opens', clipped && 'ap-description-clipped', drafted && 'ap-description-footed', onedit && 'ap-description-edits', className]} onclick={click}>
 	<!-- The region's label already says it's a description; the icon's title says so to the pointer. -->
-	<span class="ap-description-icon" title="Description"><TextAlignStart size={15} strokeWidth={2} aria-hidden="true" /></span>
-	<!-- The pointer opens it from the text itself; the keyboard has the toggle, which shows only as a focus ring around the description. -->
-	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-	<div class={['ap-description-text', 'ap-msg-text', expanded ? 'ap-description-open' : overflows && 'ap-description-clipped']} {@attach heights} onclick={click}>
-		<div>{#if children}{@render children()}{:else}<p>{description}</p>{/if}</div>
+	<span class="ap-description-icon" title={label}><TextAlignStart size={15} strokeWidth={2} aria-hidden="true" /></span>
+	<div class="ap-description-text ap-doc" {@attach fades((on) => ((clipped = on), onclip?.(on)))}>
+		{#if children}{@render children()}{:else}<div class="ap-msg-text"><p>{description}</p></div>{/if}
 	</div>
-	{#if overflows}
-		<button class="ap-description-toggle" type="button" aria-expanded={expanded} aria-label={expanded ? 'Show less of the description' : 'Show the whole description'} onclick={() => (expanded = !expanded)}></button>
+	{#if opens || drafted}
+		<div class="ap-description-foot">
+			{#if drafted}<button class="ap-btn ap-btn-sm ap-btn-ghost ap-description-draft" type="button" title="Kept on this device until you save or discard it" onclick={ondraft}>Unsaved draft</button>{/if}
+			{#if opens}<button class="ap-btn ap-btn-sm ap-btn-ghost ap-description-more" type="button" onclick={onexpand}>Read all<ChevronDown size={16} strokeWidth={2} aria-hidden="true" /></button>{/if}
+		</div>
+	{/if}
+	{#if onedit}
+		<button class="ap-iconbtn ap-description-edit" type="button" aria-label="Edit description" title="Edit description" disabled={editDisabled} onclick={onedit}>
+			<Pencil class="ap-icon" />
+		</button>
 	{/if}
 	{#if ondismiss}
-		<button class="ap-iconbtn ap-description-close" type="button" aria-label="Hide description" title="Hide description" onclick={ondismiss}>
-			<X size={14} strokeWidth={2} aria-hidden="true" />
-		</button>
+		<button type="button" class="ap-iconbtn ap-description-close" aria-label="Hide description" title="Hide description" onclick={ondismiss}><X class="ap-x" aria-hidden="true" /></button>
 	{/if}
 </section>

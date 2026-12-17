@@ -1,6 +1,8 @@
 <script lang="ts">
+	import PendingCounts from './PendingCounts.svelte';
 	import type { ClassValue } from 'svelte/elements';
 	import RoomRow from './RoomRow.svelte';
+	import type { Federation } from './types';
 	import ThreadLines from './ThreadLines.svelte';
 	import UnreadCount from './UnreadCount.svelte';
 	import { roomName, roomNameTip } from './util';
@@ -17,6 +19,11 @@
 		name?: string;
 		/** `private: true` (§4.2.4): a lock beside the name */
 		private?: boolean;
+		/**
+		 * How it is shared with other servers (`ext:remote`): a globe after the name (and lock) saying so in its words,
+		 * "Shared host · with b.example": an outlined globe for a room hosted here, a shaded one for one hosted elsewhere (`remote`).
+		 */
+		federation?: Pick<Federation, 'text' | 'remote'>;
 		/** The open thread: a neutral fill and an accent bar at its left, so it never reads as unread or a mention. */
 		active?: boolean;
 		/**
@@ -56,13 +63,16 @@
 		/** A `data-testid` for its time, and one for its unread bubble. */
 		agoTestid?: string;
 		unreadTestid?: string;
+		/** How many of your actions in it couldn't send and need you (`PendingCounts`), and where its button takes you. */
+		pending?: number;
+		onpending?: () => void;
 		/** The row's tooltip, such as what picking an unjoined thread does. */
 		title?: string;
 		/** Classes for the row's button, added to its own. */
 		class?: ClassValue;
 	}
 	let {
-		thread, name, private: isPrivate, active, unjoined = false, muted = false, unread, mentions, description, latest, ago, count, onselect, onleave, onjoin,
+		thread, name, private: isPrivate, federation, active, unjoined = false, muted = false, unread, mentions, description, latest, ago, count, pending, onpending, onselect, onleave, onjoin,
 		linesTestid, agoTestid, unreadTestid, title, class: className
 	}: Props = $props();
 	const shown = $derived(roomName(name, thread, { thread: true }));
@@ -72,10 +82,11 @@
 	const quiet = $derived(!active && !unjoined && !unread && !mentions);
 </script>
 
+{#snippet trail()}{#if pending}<PendingCounts failed={pending} label={shown} onopen={onpending} />{/if}{/snippet}
 {#snippet lines()}<ThreadLines {description} {latest} descriptionTestid={linesTestid && `${linesTestid}-description`} latestTestid={linesTestid && `${linesTestid}-latest`} />{/snippet}
 
 <RoomRow
-	room={thread} noun="thread" label={shown} {tip} private={isPrivate} {muted} {active} nested framed listed={unjoined} {title} {onselect} {onleave} {onjoin} {lines}
+	room={thread} noun="thread" label={shown} {tip} private={isPrivate} {federation} {muted} {active} nested framed listed={unjoined} {title} {onselect} {onleave} {onjoin} {lines} trail={pending ? trail : undefined}
 	class={[(mentions || (unread && !muted)) && 'ap-room-unread', unjoined && 'ap-room-unjoined', mention && 'ap-room-mention', quiet && 'ap-room-quiet', className]}
 >
 	<UnreadCount unread={unread ?? 0} mentions={mentions ?? 0} noun="reply" testid={unreadTestid} />

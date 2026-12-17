@@ -1,12 +1,13 @@
 <script lang="ts">
+	import type { ComponentProps } from 'svelte';
 	import type { RoomSnapshot } from '$lib/protocol/client';
 	import { markdownText } from '$lib/protocol/markdown';
+	import { maskSpoilers } from '$lib/protocol/spoiler';
 	import DesignRoomHeader from '$lib/design/components/RoomHeader.svelte';
-	import { presenceLabel } from '$lib/design/components/util';
 	import { directory } from '$lib/ui/directory.svelte';
 	import { roomFaces } from '$lib/ui/faces';
 	import { pausedUntilLabel, roomMuteChoices, type PausedUntil } from '$lib/ui/pause';
-	import { privateRoomLine } from '$lib/ui/private-rooms';
+	import { PRIVATE_LINE_TAIL, privateRoomLine } from '$lib/ui/private-rooms';
 
 	interface Props {
 		/** The top-level room. */
@@ -61,6 +62,13 @@
 		onmemberlist: () => void;
 		/** The room's or thread's description was put away with its ×: a Description button brings it back. */
 		ondescription?: () => void;
+		/** The description put away has been edited since: Description is drawn in the description's blue. */
+		descriptionUpdated?: boolean;
+		/** An edit of the description is kept as a draft: Description, or Edit, is marked. */
+		descriptionDraft?: boolean;
+		/** The description shows over the pane (DescriptionSheet), read or edited: the design RoomHeader's `reading` and `editing`. */
+		reading?: ComponentProps<typeof DesignRoomHeader>['reading'];
+		editing?: ComponentProps<typeof DesignRoomHeader>['editing'];
 		/** Opens Search local history; `searchHint` names its shortcut. */
 		onsearch?: () => void;
 		searchHint?: string;
@@ -69,7 +77,7 @@
 	}
 	let {
 		room, pane, showTopic = true, threadTitle, typing, replyCount, moreReplies = false, waiting = false, updating = false, canEdit, editDisabled, canLeave, canJoin = false,
-		memberListOpen, memberListToggle = true, unreadElsewhere = 0, mentionsElsewhere = 0, onback, onroom, onedit, onleave, oncopylink, onjoin, onmute, onmemberlist, ondescription, onsearch, searchHint, onshortcuts
+		memberListOpen, memberListToggle = true, unreadElsewhere = 0, mentionsElsewhere = 0, onback, onroom, onedit, onleave, oncopylink, onjoin, onmute, onmemberlist, ondescription, descriptionUpdated = false, descriptionDraft = false, reading, editing, onsearch, searchHint, onshortcuts
 	}: Props = $props();
 
 	/** Mutes the pane for the chosen while, from when it's chosen. */
@@ -102,19 +110,27 @@
 	let mutedWithRoom = $derived(thread && pane.mutedUntil === undefined && room.mutedUntil !== undefined);
 	let mutedUntil = $derived(mutedWithRoom ? room.mutedUntil : pane.mutedUntil);
 	let muted = $derived(mutedUntil === undefined ? undefined : mutedUntil === true ? 'until you unmute' : pausedUntilLabel(mutedUntil));
-	let line = $derived(people ? privateRoomLine(people.map((member) => directory.name(member)), people.length === 1 ? presenceLabel(directory.status(people[0])) : undefined) : '');
+	/**
+	 * How the room or thread is shared with other servers (`ext:remote`, `directory.federation`): "Shared host · with"
+	 * the hosts of its `links`, or "Shared remote · hosted by" the one it lives on; a thread by its own record. It says so
+	 * where the room's description goes, before it, and after a thread's count of replies.
+	 */
+	let federation = $derived(!directory.remoteUsers ? undefined : directory.federation(thread ? pane : room));
+	let line = $derived(people ? privateRoomLine(people.map((member) => directory.name(member))) : '');
 </script>
 
 <!-- The design system's RoomHeader draws it; the app says which of its buttons apply. Recovering or loading shows at the foot of the timeline (TimelineLoading), where the new messages will appear. -->
 <DesignRoomHeader
 	room={room.id}
 	name={room.title}
-	topic={topic || line}
-	topicTitle={topic ? room.description : undefined}
+	topic={[federation?.text, topic || (line && line.slice(0, -PRIVATE_LINE_TAIL.length))].filter(Boolean).join(' · ')}
+	topicTail={topic || !line ? undefined : PRIVATE_LINE_TAIL}
+	topicTitle={topic && room.description ? maskSpoilers(room.description) : federation?.title}
 	private={pane.private}
 	{faces}
 	{typing}
 	replies={replyCount !== undefined ? { count: replyCount, more: moreReplies } : undefined}
+	federation={thread ? federation : undefined}
 	note={copied ? 'Link copied' : waiting ? 'Waiting' : pane.recoveryError ? 'History unavailable' : undefined}
 	{onback}
 	{unreadElsewhere}
@@ -137,6 +153,10 @@
 	busy={editDisabled}
 	{updating}
 	{ondescription}
+	{descriptionUpdated}
+	{descriptionDraft}
+	{reading}
+	{editing}
 	{onsearch}
 	{searchHint}
 	{onshortcuts}

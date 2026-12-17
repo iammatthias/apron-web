@@ -80,6 +80,28 @@ describe('messageView', () => {
 		expect(messageView(messageRecord(4, 'ops', { from: { user_id: 'ada' }, ext: posing }), row(), context([], {}, [], true)).editedBy).toBe('Ada (@mallory)');
 	});
 
+	it('marks a message edited when its snapshot is later than its creation, whatever changed it', () => {
+		const sent = 1724803200042;
+		const at = (fields: Partial<MessageRecord> = {}) => messageView(messageRecord(sent, 'ops', { log_id: String(sent + 5000), ...fields }), row(), context());
+		expect(messageView(messageRecord(sent, 'ops'), row(), context()).edited).toBeUndefined();
+		const edited = at();
+		expect(edited.edited).toBe(true);
+		expect(edited.editedAt).toBe(sent + 5000);
+		// A log ID that isn't a time still marks it, with no time to show.
+		expect(at({ log_id: 'b7' })).toMatchObject({ edited: true });
+		expect(at({ log_id: 'b7' }).editedAt).toBeUndefined();
+		// Whatever came after it was posted: a file, a terminal's output, live text.
+		for (const kind of ['upload', 'terminal', 'append']) expect(at({ body: { text: 'see', embeds: [{ kind, embed_id: 'e1', url: 'https://chat.example/f/1' }] } }).edited).toBe(true);
+		// Still uploading, the message is as it was posted (the snapshot that created it), so no mark.
+		expect(messageView(messageRecord(sent, 'ops', { body: { text: 'see', embeds: [{ kind: 'upload', embed_id: 'e1' }] } }), row(), context()).edited).toBeUndefined();
+		// A link preview removed: the text was saved.
+		expect(at({ body: { text: 'see', embeds: [{ kind: 'link', url: 'https://example.com/' }] } }).edited).toBe(true);
+		// A move counts too.
+		expect(at({ prev_room_id: 'general' }).edited).toBe(true);
+		// A tombstone has no text to mark.
+		expect(at({ deleted: true, body: undefined }).edited).toBeUndefined();
+	});
+
 	it('leaves out the body of a message with no text and of a tombstone, but not of a system line', () => {
 		expect(messageView(messageRecord(1, 'ops', { body: { text: '' } }), row(), context()).body).toBeUndefined();
 		const tomb = messageView(messageRecord(2, 'ops', { deleted: true, body: undefined }), row({ reactions: [{ emoji: '👍', count: 1, mine: false, title: '', label: '', reactors: [] }] }), context());
@@ -94,7 +116,7 @@ describe('messageView', () => {
 		expect([selecting.system, selecting.selecting]).toEqual([undefined, true]);
 	});
 
-	it('quotes the message a reply names, with its mentions picked out, or says it is unavailable', () => {
+	it('quotes the message a reply names, with its mentions picked out, or says it is being looked for, can be, or is unavailable', () => {
 		const quoted = messageRecord(5, 'other', { from: { user_id: 'ada' }, body: { text: 'ping @you in #ops\nmore' } });
 		const reply = messageView(messageRecord(6, 'ops', { from: you, reply_to: { message_id: '5' } }), row(), context([quoted])).reply;
 		expect(reply).toEqual({ id: '5', name: 'Ada', avatar: ada.avatar, hue: avatarHue('ada'), snippet: ['ping ', { user_id: 'you', name: 'You', me: true }, ' in ', { roomId: 'ops', name: 'ops', thread: undefined, hash: true }] });
@@ -103,7 +125,83 @@ describe('messageView', () => {
 		expect(messageView(messageRecord(11, 'ops', { reply_to: { message_id: '10' } }), row(), context([marked])).reply?.snippet).toEqual(['ping ', { user_id: 'you', name: 'You', me: true }]);
 		expect(messageView(messageRecord(7, 'ops', { reply_to: { message_id: '5' } }), row(), context([{ ...quoted, deleted: true }])).reply).toEqual({ id: '5', name: 'Ada', avatar: ada.avatar, hue: avatarHue('ada'), deleted: true });
 		expect(messageView(messageRecord(8, 'ops', { reply_to: { message_id: '404' } }), row(), context()).reply).toEqual({});
+		// Not found but being looked for (in what this device kept, or paging back): says so rather than unavailable.
+		const replying = messageRecord(12, 'ops', { reply_to: { message_id: '404' } });
+		expect(messageView(replying, row(), { ...context(), unresolved: () => 'loading' }).reply).toEqual({ loading: true });
+		// Not loaded, and paging back may find it: a quote that looks for it, asked of the reply and the id it quotes.
+		const unresolved = vi.fn(() => 'findable' as const);
+		expect(messageView(messageRecord(13, 'ops', { reply_to: { message_id: '404' } }), row(), { ...context(), unresolved }).reply).toEqual({ id: '404', unloaded: true });
+		expect(unresolved).toHaveBeenCalledWith(expect.objectContaining({ message_id: '13' }), '404');
 		expect(messageView(messageRecord(9, 'ops', { reply_to: { message_id: '5' }, deleted: true }), row(), context([quoted])).reply).toBeUndefined();
+	});
+
+	it('shows a remote sender’s server after their name, on their message and in a reply’s quote (ext:remote)', () => {
+		const sam: Identity = { user_id: 'sam@a.example', name: 'Sam', ext: { remote: { server: 'wss://a.example/ws', user_id: 'sam' } } };
+		know({ 'sam@a.example': sam }, { server: { apron: 10, auth: ['guest'], capabilities: ['ext:remote'] } });
+		const quoted = messageRecord(5, 'ops', { from: { user_id: 'sam@a.example' }, body: { text: 'the trace' } });
+		expect(messageView(quoted, row(), context()).sender).toMatchObject({ name: 'Sam', origin: 'a.example' });
+		expect(messageView(messageRecord(6, 'ops', { from: you, reply_to: { message_id: '5' } }), row(), context([quoted])).reply).toMatchObject({ name: 'Sam', origin: 'a.example' });
+		// Without the extension, as anyone's.
+		know({ 'sam@a.example': sam }, { server: { apron: 10, auth: ['guest'], capabilities: [] } });
+		expect(messageView(messageRecord(7, 'ops', { from: you, reply_to: { message_id: '5' } }), row(), context([quoted])).reply).not.toHaveProperty('origin');
+	});
+
+	describe('a remote user’s text, read relative to their server (ext:remote)', () => {
+		const REMOTE = { server: { apron: 11, auth: ['guest'], capabilities: ['ext:remote'] } };
+		const remote = (id: string, name: string, server: string): Identity => ({ user_id: `${id}@${new URL(server).host}`, name, ext: { remote: { server, user_id: id } } });
+		const bob = remote('bob', 'Bob', 'wss://b.example/ws');
+		const dave = remote('dave', 'Dave', 'wss://b.example/ws');
+		const carol: Identity = { user_id: 'carol', name: 'Carol' };
+		const chip = (id: string, label: string) => `<button type="button" class="ap-chip ap-mention" data-user-id="${id}" title="@${id}">@${label}</button>`;
+		const TEXT = 'Done, @carol@a.example and @dave.';
+		const by = (from: Identity, body: MessageRecord['body'], id = 1) => messageView(messageRecord(id, 'ops', { from: { user_id: from.user_id }, body }), row(), context());
+
+		it('the recipe’s example on a.example, the owner: @carol@a.example is carol here, @dave is dave@b.example', () => {
+			know({ carol, [dave.user_id]: dave, [bob.user_id]: bob }, REMOTE);
+			expect(by(bob, { text: TEXT, mentions: ['carol', 'dave@b.example'] }).body?.html).toBe(`Done, ${chip('carol', 'Carol')} and ${chip('dave@b.example', 'Dave (b.example)')}.`);
+		});
+
+		it('the recipe’s example on c.example, another mirror: a third server’s carol keeps her ID', () => {
+			const carolA = remote('carol', 'Carol', 'wss://a.example/ws');
+			know({ [carolA.user_id]: carolA, [dave.user_id]: dave, [bob.user_id]: bob }, REMOTE);
+			expect(by(bob, { text: TEXT, mentions: ['carol@a.example', 'dave@b.example'] }).body?.html).toBe(`Done, ${chip('carol@a.example', 'Carol (a.example)')} and ${chip('dave@b.example', 'Dave (b.example)')}.`);
+		});
+
+		it('leaves as written what refers to no one mentions lists, and the origin’s roles and rooms', () => {
+			know({ carol, [dave.user_id]: dave, [bob.user_id]: bob }, REMOTE);
+			// @carol is b.example's carol, whom no one mentions; @dave isn't listed; nor is @dave@b.example.
+			const html = by(bob, { text: '@carol @dave @dave@b.example @&admin #ops', mentions: ['carol'] }).body?.html;
+			expect(html).toBe('@carol @dave @dave@b.example @&amp;admin #ops');
+		});
+
+		it('gives an Apron link without server the origin’s, as a chip of another server and in the href', () => {
+			know({ [bob.user_id]: bob }, REMOTE);
+			const view = by(bob, { text: 'see apron:?room=ops and [it](apron:?room=ops&message=12)', format: 'markdown' });
+			expect(view.body?.html).toContain('href="https://link.apron.chat/#server=wss://b.example/ws&amp;room=ops"');
+			expect(view.body?.html).toContain('ap-linkchip-elsewhere');
+			expect(view.body?.html).toContain('href="apron:?server=wss://b.example/ws&amp;room=ops&amp;message=12"');
+			// Not this server's room ops: no card for it.
+			expect(view.linkCards).toBeUndefined();
+		});
+
+		it('reads a reply’s quote of a remote user’s message the same way', () => {
+			know({ carol, [dave.user_id]: dave, [bob.user_id]: bob }, REMOTE);
+			const quoted = messageRecord(5, 'ops', { from: { user_id: bob.user_id }, body: { text: TEXT, mentions: ['carol', 'dave@b.example'] } });
+			expect(messageView(messageRecord(6, 'ops', { from: you, reply_to: { message_id: '5' } }), row(), context([quoted])).reply?.snippet).toEqual([
+				'Done, ', { user_id: 'carol', name: 'Carol', me: false }, ' and ', { user_id: 'dave@b.example', name: 'Dave (b.example)', me: false }, '.'
+			]);
+		});
+
+		it('reads a local user’s text as ever, and anyone’s without the extension', () => {
+			know({ carol, [dave.user_id]: dave, [bob.user_id]: bob }, REMOTE);
+			const local = by(carol, { text: '@dave@b.example @carol #ops apron:?room=ops' }).body?.html;
+			expect(local).toContain(chip('dave@b.example', 'Dave (b.example)'));
+			expect(local).toContain('data-user-id="carol"');
+			expect(local).toContain('data-room-id="ops"');
+			expect(local).toContain('href="https://link.apron.chat/#server=wss://chat.example/ws&amp;room=ops"');
+			know({ carol, [dave.user_id]: dave, [bob.user_id]: bob }, { server: { apron: 11, auth: ['guest'], capabilities: [] } });
+			expect(by(bob, { text: '@dave #ops', mentions: ['dave@b.example'] }, 2).body?.html).toContain('data-room-id="ops"');
+		});
 	});
 
 	it('shows a card for each link to a loaded message, in order, at most three, and none for one only its path is known of', () => {

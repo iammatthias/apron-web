@@ -5,9 +5,13 @@ import { isLogId, type Identity, type MessageRecord } from '$lib/protocol/types'
 import { embedsLabel } from '$lib/protocol/embeds';
 import { markdownText } from '$lib/protocol/markdown';
 import { withoutBidiOverrides } from '$lib/protocol/plain-text';
+import { maskSpoilers } from '$lib/protocol/spoiler';
 import { isBaseline, MembershipRun } from './membership';
+import type { Federation } from '$lib/design/components/types';
+import { directory } from './directory.svelte';
 import { isOwn, senderName, textOf } from './messages';
 import { dayKey, dayKeyOf, dayLabel, dayLabelOf, isGrouped } from './time';
+import { timeLikeLog } from '$lib/history/history-db';
 
 /** Longest title a thread started from a message gets, in characters. */
 const THREAD_TITLE_MAX = 60;
@@ -30,6 +34,11 @@ export interface ThreadEntry {
 	description?: string;
 	/** Visible only to its members (§4.2.4). */
 	private?: boolean;
+	/**
+	 * How it is shared with other servers (`ext:remote`, `directory.federation`), by its own record, not its room's
+	 * (a private thread, which no link joins, has none). Absent without the extension.
+	 */
+	federation?: Federation;
 	/** Messages in the thread; only known once its history has loaded. */
 	count?: number;
 	loaded: boolean;
@@ -60,12 +69,17 @@ export interface ThreadEntry {
 
 export type TimelineItem =
 	| { kind: 'date'; key: string; label: string }
-	| { kind: 'message'; key: string; event: MessageRecord; grouped: boolean }
+	/** `local`: only this device has it, older than the server keeps (`markServerEnd`). */
+	| { kind: 'message'; key: string; event: MessageRecord; grouped: boolean; local?: true }
 	| { kind: 'thread'; key: string; entry: ThreadEntry }
 	| { kind: 'renamed'; key: string; logId: string; title: string }
 	| { kind: 'notice'; key: string; notice: Notice }
 	/** Consecutive memberships netted out (see `MembershipRun`); `logId` is the last one's. */
-	| { kind: 'members'; key: string; logId: string; joined: Identity[]; left: Identity[] };
+	| { kind: 'members'; key: string; logId: string; joined: Identity[]; left: Identity[] }
+	/** Messages loaded and not drawn, between a far jump's message and what was shown before it (`collapseGap`). */
+	| { kind: 'gap'; key: string; count: number }
+	/** Where the server's history ends, above which only this device's is (`markServerEnd`). */
+	| { kind: 'server-end'; key: string };
 
 /**
  * The rooms the sidebar lists at the top level: joined rooms without a
@@ -97,8 +111,11 @@ export function designTitle(thread: { title: string; untitled?: true }): string 
 	return thread.untitled ? undefined : thread.title;
 }
 
-/** One thread room as a card and sidebar row. */
-export function threadEntry(room: RoomSnapshot): ThreadEntry {
+/**
+ * One thread room as a card and sidebar row. `remote`: the server has `ext:remote` (`directory.remoteUsers`), read
+ * once for a list of them (`threadEntries`), so a thread is asked how it is shared only then.
+ */
+export function threadEntry(room: RoomSnapshot, remote = directory.remoteOn): ThreadEntry {
 	const messages = timelineMessages(room);
 	let participants: Identity[] = [];
 	for (const event of messages) {
@@ -115,6 +132,7 @@ export function threadEntry(room: RoomSnapshot): ThreadEntry {
 		...(room.untitled ? { untitled: true as const } : {}),
 		...(room.description ? { description: room.description } : {}),
 		...(room.private ? { private: true } : {}),
+		...(remote ? federationOf(room) : {}),
 		...(room.loaded ? { count: messages.length } : {}),
 		loaded: room.loaded,
 		participants,
@@ -125,8 +143,14 @@ export function threadEntry(room: RoomSnapshot): ThreadEntry {
 	};
 }
 
+/** A thread's `federation`, as its entry spreads it. */
+function federationOf(thread: RoomSnapshot | RoomListing): { federation?: Federation } {
+	const federation = directory.federation(thread);
+	return federation ? { federation } : {};
+}
+
 /** A thread the viewer has not joined, from a listing: a card without a count, since its history isn't loaded. */
-function unjoinedThreadEntry(listing: RoomListing): ThreadEntry {
+function unjoinedThreadEntry(listing: RoomListing, remote: boolean): ThreadEntry {
 	const anchor = isLogId(listing.id) ? listing.id : listing.firstRecordLogId ?? listing.record.log_id;
 	const description = listing.record.description;
 	const activeId = listing.latestLogId ?? anchor;
@@ -137,6 +161,7 @@ function unjoinedThreadEntry(listing: RoomListing): ThreadEntry {
 		...(listing.untitled ? { untitled: true as const } : {}),
 		...(typeof description === 'string' && description ? { description } : {}),
 		...(listing.record.private === true ? { private: true } : {}),
+		...(remote ? federationOf(listing) : {}),
 		loaded: false,
 		participants: [],
 		...(listing.latestLogId !== undefined ? { lastReplyId: listing.latestLogId } : {}),
@@ -170,9 +195,16 @@ export function threadEntries(
 	rooms: readonly RoomSnapshot[], parentRoomId: string | undefined, unjoined: readonly RoomListing[] = []
 ): ThreadEntry[] {
 	if (parentRoomId === undefined) return [];
-	const joined = childRooms(rooms, parentRoomId).map(threadEntry).sort(byActivity);
+	// Tracked, so the entries are made again once the extension shows up.
+	const remote = directory.remoteUsers;
+	// Loops rather than `map`: a closure for each thread is a call for each, on every snapshot (perf budget).
+	const joined: ThreadEntry[] = [];
+	for (const room of childRooms(rooms, parentRoomId)) joined.push(threadEntry(room, remote));
+	joined.sort(byActivity);
 	const known = new Set(joined.map((entry) => entry.id));
-	return [...joined, ...unjoined.filter((listing) => !known.has(listing.id)).map(unjoinedThreadEntry)];
+	const entries = joined.slice();
+	for (const listing of unjoined) if (!known.has(listing.id)) entries.push(unjoinedThreadEntry(listing, remote));
+	return entries;
 }
 
 /**
@@ -195,7 +227,14 @@ export function inHeldOrder<T extends { id: string }>(entries: readonly T[], hel
 export function threadsWithNews(
 	rooms: readonly RoomSnapshot[], parentRoomId: string, unread: Record<string, number>, mentions: Record<string, number>
 ): ThreadEntry[] {
-	return threadEntries(rooms, parentRoomId).filter((entry) => entry.joined && ((unread[entry.id] ?? 0) > 0 || (mentions[entry.id] ?? 0) > 0));
+	// Only those with news become entries: under every room, on every snapshot, most threads are quiet.
+	const news: ThreadEntry[] = [];
+	let remote: boolean | undefined;
+	for (const room of rooms) {
+		if (room.parentRoomId !== parentRoomId || !room.joined || !((unread[room.id] ?? 0) > 0 || (mentions[room.id] ?? 0) > 0)) continue;
+		news.push(threadEntry(room, (remote ??= directory.remoteUsers)));
+	}
+	return news.sort(byActivity);
 }
 
 /** A thread's `description` (§3.4) as text, for a preview; empty without one. */
@@ -203,17 +242,23 @@ export function threadDescriptionText(entry: Pick<ThreadEntry, 'description'>): 
 	return entry.description ? markdownText(entry.description).trim() : '';
 }
 
+/** A message's text as written, for a line that shows it so, but with a markdown body's spoilers hidden. */
+function shownText(event: MessageRecord): string {
+	const text = textOf(event);
+	return event.body?.format === 'markdown' ? maskSpoilers(text) : text;
+}
+
 /** A thread's newest loaded message as a preview line (ThreadLines, in the sidebar and on its card): its sender, and its text on one line. */
 export function threadLatest(entry: Pick<ThreadEntry, 'latestMessage'>): { sender: string; text: string } | undefined {
 	const event = entry.latestMessage;
 	if (!event) return undefined;
-	const text = withoutBidiOverrides(textOf(event)).replace(/\s+/g, ' ').trim();
+	const text = withoutBidiOverrides(shownText(event)).replace(/\s+/g, ' ').trim();
 	return { sender: senderName(event), text: text || embedsLabel(event.body?.embeds) || 'Empty message' };
 }
 
 /** A title for a thread started from a message: its first non-empty line, shortened, else "Thread". */
 export function threadTitleFor(event: MessageRecord | undefined): string {
-	const line = (event && !event.deleted ? textOf(event) : '').split('\n').find((part) => part.trim())?.replace(/\s+/g, ' ').trim() ?? '';
+	const line = (event && !event.deleted ? shownText(event) : '').split('\n').find((part) => part.trim())?.replace(/\s+/g, ' ').trim() ?? '';
 	return shorten(line, THREAD_TITLE_MAX) || 'Thread';
 }
 
@@ -459,13 +504,18 @@ function sameShallow(a: object, b: object): boolean {
 	const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
 	const keys = Object.keys(left);
 	if (keys.length !== Object.keys(right).length) return false;
-	return keys.every((key) => {
+	// A loop rather than `every`: asked of each row with every snapshot, a call per field adds up (perf budget).
+	for (const key of keys) {
 		const x = left[key], y = right[key];
-		if (x === y) return true;
-		if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, index) => item === y[index]);
+		if (x === y) continue;
+		if (Array.isArray(x) && Array.isArray(y)) {
+			if (x.length === y.length && x.every((item, index) => item === y[index])) continue;
+			return false;
+		}
 		// A thread card's entry, worked out afresh with each snapshot.
-		return key === 'entry' && typeof x === 'object' && typeof y === 'object' && x !== null && y !== null && sameShallow(x, y);
-	});
+		if (!(key === 'entry' && typeof x === 'object' && typeof y === 'object' && x !== null && y !== null && sameShallow(x, y))) return false;
+	}
+	return true;
 }
 
 /**
@@ -503,4 +553,115 @@ export function newDividerBefore(items: readonly TimelineItem[], after: string, 
 		return isOwn(item.event, you) ? undefined : item.event.message_id;
 	}
 	return undefined;
+}
+
+/**
+ * What heads a room's timeline once all of its history is loaded (undefined until then): its start (`'start'`), where
+ * the least position still retrievable (`history_log_id`, §4.3.3) is at or before the room's first record seen, or
+ * nothing is retrievable at all (a room with nothing in it yet), where a private room's intro goes. Else the line where
+ * its history ends, retention having cut it short, named for what ends there:
+ * - this device's history, where it shows history only it has (`localLoaded`): the server's ends further down
+ *   (`markServerEnd`);
+ * - both, where this device keeps the session's back to that point (`kept`: the retention's cutoff, undefined for
+ *   everything loaded, null when nothing is kept here) and has nothing older: plain history;
+ * - else the server's, the only source of anything older.
+ */
+export function historyHead(
+	room: Pick<RoomSnapshot, 'loaded' | 'recovering' | 'olderAvailable' | 'historyLogId' | 'firstRecordLogId' | 'record' | 'localLoaded'>,
+	kept: number | undefined | null
+): 'start' | 'History ends here' | 'Local history ends here' | 'Server history ends here' | undefined {
+	if (!room.loaded || room.recovering || room.olderAvailable) return undefined;
+	if (room.historyLogId === null) return 'start';
+	if (room.historyLogId === undefined) return undefined;
+	// What only this device keeps is loaded, all of it: its history ends here.
+	if (room.localLoaded) return 'Local history ends here';
+	const start = room.firstRecordLogId ?? room.record?.log_id;
+	if (start === undefined) return undefined;
+	if (compareLogIds(room.historyLogId, start) <= 0) return 'start';
+	const local = kept !== null && (kept === undefined || !timeLikeLog(room.historyLogId) || Number(room.historyLogId) >= kept);
+	return local ? 'History ends here' : 'Server history ends here';
+}
+
+/**
+ * A message older than the server keeps (logged below its room's `history_log_id`, `floor`), which only this device has
+ * (`RoomSnapshot.localLoaded`): the server can take no reply, reaction or edit to it, and a link to it leads nowhere.
+ */
+export function localOnly(event: MessageRecord, floor: string | null | undefined): boolean {
+	return typeof floor === 'string' && compareLogIds(event.log_id, floor) < 0;
+}
+
+/**
+ * Where the server's history ends in a pane that shows older history only this device keeps (`localLoaded`): the index
+ * of the item to draw the line above, the first of the server's (a message created at or after the room's
+ * `history_log_id`, with the date line that heads it), once a message older than that is shown above it.
+ */
+export function serverHistoryStart(items: readonly TimelineItem[], room: Pick<RoomSnapshot, 'historyLogId' | 'localLoaded'>): number | undefined {
+	const floor = room.historyLogId;
+	if (!room.localLoaded || typeof floor !== 'string') return undefined;
+	let local = false;
+	for (let index = 0; index < items.length; index++) {
+		const item = items[index];
+		if (item.kind !== 'message') continue;
+		// Logged below the floor: a message moved in since keeps its older `message_id`, and the server has it.
+		if (localOnly(item.event, floor)) {
+			local = true;
+			continue;
+		}
+		if (!local) return undefined;
+		// Above the date line heading it, where there is one.
+		let at = index;
+		while (at > 0 && items[at - 1].kind === 'date') at--;
+		return at;
+	}
+	return undefined;
+}
+
+/**
+ * The pane's items with the line where the server's history ends among them (`serverHistoryStart`), and the messages
+ * above it that only this device has marked `local` (`localOnly`), where there are any. As they are otherwise.
+ */
+export function markServerEnd(items: TimelineItem[], room: Pick<RoomSnapshot, 'historyLogId' | 'localLoaded'> | undefined): TimelineItem[] {
+	const at = room ? serverHistoryStart(items, room) : undefined;
+	if (at === undefined) return items;
+	const floor = room!.historyLogId;
+	const marked = items.map((item) => (item.kind === 'message' && localOnly(item.event, floor) ? { ...item, local: true as const } : item));
+	return [...marked.slice(0, at), { kind: 'server-end', key: 'server-history-end' }, ...marked.slice(at)];
+}
+
+/**
+ * Loaded messages left undrawn: those after `below` (a jump's message and a little after it; from the start when
+ * undefined) and before `above` (the oldest shown before the jump). Loading back a long way to a message draws only
+ * around it, not all that lies between, until asked.
+ */
+export interface HistoryGap {
+	below?: string;
+	above: string;
+}
+
+/**
+ * The pane's items with `gap`'s messages, and what lies among them, folded into one `gap` item counting them. The date
+ * line heading the first message after the gap stays with it. As they are, with no gap or nothing in it.
+ */
+export function collapseGap(items: TimelineItem[], gap: HistoryGap | undefined): TimelineItem[] {
+	if (!gap) return items;
+	let start = 0;
+	let end = -1;
+	let count = 0;
+	for (let index = 0; index < items.length; index++) {
+		const item = items[index];
+		if (item.kind !== 'message') continue;
+		const id = item.event.message_id;
+		if (gap.below !== undefined && compareLogIds(id, gap.below) <= 0) {
+			start = index + 1;
+			continue;
+		}
+		if (compareLogIds(id, gap.above) >= 0) {
+			end = index;
+			break;
+		}
+		count++;
+	}
+	if (end < 0 || !count) return items;
+	while (end > start && items[end - 1].kind === 'date') end--;
+	return [...items.slice(0, start), { kind: 'gap', key: 'history-gap', count }, ...items.slice(end)];
 }

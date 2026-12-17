@@ -70,7 +70,7 @@ describe('RoomItem', () => {
 
 	it('marks a muted room with a bell-off at the end of its row, next to its count, its news quiet: no bold name, and a grey count, but for mentions', () => {
 		let row = render({ private: true, muted: true, unread: 3 });
-		expect(row.querySelector('.ap-room-name [role="img"]')?.getAttribute('aria-label')).toBe('Private');
+		expect(row.querySelector('.ap-room-name [role="img"]')?.getAttribute('aria-label')).toBe('Private room');
 		const bell = row.querySelector('.ap-muted')!;
 		expect([bell.parentElement, bell.getAttribute('aria-label'), bell.nextElementSibling?.classList.contains('ap-count')]).toEqual([row, 'Muted', true]);
 		expect(row.classList.contains('ap-room-unread')).toBe(false);
@@ -91,5 +91,19 @@ describe('RoomItem', () => {
 		dom.unmount();
 		row = render({ listed: true, topic: '12 members · Join' });
 		expect([row.dataset.room, row.dataset.join]).toEqual([undefined, 'general']);
+	});
+
+	it('marks a room shared with other servers with a globe after its name and lock, naming them: shaded for one hosted elsewhere', () => {
+		let row = render({ private: true, federation: { text: 'Shared host · with a.example', remote: false } });
+		const marks = [...row.querySelectorAll('.ap-room-name [role="img"]')].map((mark) => [mark.getAttribute('aria-label'), mark.getAttribute('title')]);
+		expect(marks).toEqual([['Private room', 'Private room'], ['Shared host · with a.example', 'Shared host · with a.example']]);
+		const icon = () => [row.querySelector('.ap-shared svg') !== null, row.querySelector('.ap-shared')?.classList.contains('ap-shared-remote')];
+		expect(icon()).toEqual([true, false]);
+		dom.unmount();
+		row = render({ federation: { text: 'Shared remote · hosted by a.example', remote: true } });
+		expect(row.querySelector('.ap-shared')?.getAttribute('aria-label')).toBe('Shared remote · hosted by a.example');
+		expect(icon()).toEqual([true, true]);
+		dom.unmount();
+		expect(render({}).querySelector('.ap-shared')).toBeNull();
 	});
 });

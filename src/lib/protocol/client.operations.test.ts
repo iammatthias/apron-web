@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findMessage, type ChatClient, type ClientSnapshot } from './client';
-import { FakeSocket, quiet, settle, startClient } from '$lib/test/client';
+import { FakeSocket, afterBackoff, quiet, settle, startClient } from '$lib/test/client';
 
 /**
  * Operations (§4.1, §4.4, §4.7, §4.8, §4.12): posts, commands, saves and
@@ -68,6 +68,21 @@ describe('posts and commands', () => {
 	expect(socket.sent).toHaveLength(before);
 	});
 
+	it('lists the commands only from a server that advertises ext:command_list, with the result as it came', async () => {
+		await socket.greet(['command', 'ext:command_list']);
+		const listed = client.listCommands();
+		expect(socket.request('ext:command_list').params).toEqual({});
+		const result = { commands: [{ name: 'emoji add', description: 'Add an emoji', hint: ':<name>:', uses: ['body.embeds'], requires: ['body.embeds'], group: 'role' }, { name: 7 }] };
+		await socket.reply('ext:command_list', result);
+		// Read (`parseCommandList`) where it is kept, which loads on demand.
+		await expect(listed).resolves.toEqual(result);
+		// The next server frame doesn't list it: nothing is asked.
+		socket.receive({ method: 'server', params: { apron: 11, agent: 'fake', auth: ['guest'], capabilities: ['command', 'rooms'] } });
+		const before = socket.sent.length;
+		await expect(client.listCommands()).rejects.toThrow('This server doesn’t list its commands');
+		expect(socket.sent).toHaveLength(before);
+	});
+
 	it('takes what a request caused before its result (§1): posts, uploads, saves, and new rooms', async () => {
 		await connect(['edit', 'rooms', 'reactions', 'embed:upload']);
 		const writes: string[] = [];
@@ -117,7 +132,7 @@ describe('a request the connection ends under', () => {
 		socket.drop();
 		// Asked while away: it waits for the next connection, which goes before it is signed in.
 		const unsent = client.send('general', 'waiting');
-		vi.advanceTimersByTime(5_000);
+		afterBackoff(socket);
 		FakeSocket.latest().drop();
 		await expect(sent.promise).rejects.toThrow('Connection closed; delivery is uncertain. Please retry');
 		await expect(unsent.promise).rejects.toThrow('Connection closed; not sent. Please retry');
@@ -126,7 +141,7 @@ describe('a request the connection ends under', () => {
 	it('says one that never went out before it timed out was not sent', async () => {
 		// A server that signs in only with a passkey: the connection stays up, waiting for a tap.
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['webauthn'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['webauthn'], capabilities: ['rooms'] } });
 		const unsent = client.send('general', 'early');
 		quiet(unsent);
 		await vi.advanceTimersByTimeAsync(20_000);
@@ -261,6 +276,18 @@ describe('saves', () => {
 		expect(socket.request('message').params.body).toEqual({ text: 'bare', format: 'markdown' });
 	});
 
+	it('adds embeds after those an edit keeps, to a message with none as well', async () => {
+		await connect();
+		const notes = { embed_id: 'e2', kind: 'upload', title: 'notes.txt', url: 'https://chat.test/f/2' };
+		const upload = { kind: 'upload', title: 'cat.png' };
+		socket.receive({ method: 'message', params: message('100', { body: { text: 'see', format: 'markdown', embeds: [notes] } }) });
+		quiet(client.editMessage('100', 'see this', undefined, { added: [upload] }));
+		expect(socket.request('message').params.body).toEqual({ text: 'see this', format: 'markdown', embeds: [notes, upload] });
+		socket.receive({ method: 'message', params: message('101', { body: { text: 'bare', format: 'markdown' } }) });
+		quiet(client.editMessage('101', 'bare', undefined, { added: [upload] }));
+		expect(socket.request('message').params.body).toEqual({ text: 'bare', format: 'markdown', embeds: [upload] });
+	});
+
 	it('replaces body.mentions with those an edit names, drops them for none, and keeps them when not given', async () => {
 		await connect();
 		socket.receive({ method: 'message', params: message('100', { body: { text: '@ada hi', mentions: ['ada'] } }) });
@@ -298,16 +325,16 @@ describe('saves', () => {
 		expect(socket.request('room_set').params).toEqual({ parent_room_id: 'general', title: 'Deploy', description: 'Deploy?' });
 		socket.receive({ method: 'room_update', params: { joined: [{ room_id: 'thread', log_id: '21', parent_room_id: 'general', title: 'Side', description: 'Deploy?', ext: { x: { y: 1 } } }] } });
 		quiet(client.updateRoom('thread', { title: 'Renamed' }));
-		// `ext` merges (§4.12): an update never resubmits it.
-		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', title: 'Renamed', description: 'Deploy?' });
-		// A second update before the first is confirmed builds on it; an empty ext value removes that key.
+		// room_set merges (§4.2.4): an update sends only what it changes, and never resubmits ext (§4.12).
+		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', title: 'Renamed' });
+		// A second update before the first is confirmed builds on it; null clears with "", and an empty ext value removes that key.
 		quiet(client.updateRoom('thread', { description: null, ext: { x: {} } }));
-		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', title: 'Renamed', ext: { x: {} } });
+		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', description: '', ext: { x: {} } });
 		// The matching record confirms it; later updates build on the store again.
 		socket.receive({ method: 'room_update', params: { updated: [{ room_id: 'thread', log_id: '22', parent_room_id: 'general', title: 'Renamed', ext: { w: 1 } }] } });
 		socket.receive({ method: 'room_update', params: { updated: [{ room_id: 'thread', log_id: '23', parent_room_id: 'general', title: 'Elsewhere' }] } });
 		quiet(client.updateRoom('thread', { ext: { z: 1 } }));
-		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', title: 'Elsewhere', ext: { z: 1 } });
+		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', ext: { z: 1 } });
 	});
 
 	it('writes ext only to a server with capability ext (§4.12), and still reads what it sends', async () => {
@@ -321,7 +348,7 @@ describe('saves', () => {
 		quiet(client.createRoom({ title: 'Ops', ext: { bot: { on: true } } }));
 		expect(socket.request('room_set').params).toEqual({ title: 'Ops' });
 		quiet(client.updateRoom('thread', { ext: { bot: { on: true } } }));
-		expect(socket.request('room_set').params).toEqual({ room_id: 'thread', title: 'Side', description: 'Why *side*' });
+		expect(socket.request('room_set').params).toEqual({ room_id: 'thread' });
 		void client.updateProfile({ name: 'Ada', ext: { tz: 'Europe/Oslo' } }).catch(() => undefined);
 		expect(socket.request('me').params).toEqual({ name: 'Ada' });
 	});
@@ -416,6 +443,16 @@ describe('moves and reactions', () => {
 		expect(client.reactions('100')).toBeUndefined();
 	});
 
+	it('still knows your reactions through a drop, while the held timeline shows them', async () => {
+		await connect();
+		socket.receive({ method: 'message', params: message('100') });
+		socket.receive({ method: 'reactions', params: { log_id: '101', message_id: '100', room_id: 'general', reactions: [{ from: { user_id: 'guest_1' }, emojis: ['👍', '🎉'] }] } });
+		expect(client.ownReactions('100')).toEqual(['👍', '🎉']);
+		socket.drop();
+		await settle();
+		expect(client.ownReactions('100')).toEqual(['👍', '🎉']);
+	});
+
 	it('keeps a pending reaction intent through the broadcast of an earlier set, or a result before its broadcast', async () => {
 		await connect();
 		socket.receive({ method: 'message', params: message('100') });
@@ -466,6 +503,42 @@ describe('uploads', () => {
 		expect(snapshot.uploads).toEqual({});
 	});
 
+	it('attaches files again to a message of yours, in place of its pending uploads, and writes them', async () => {
+		const writes: string[] = [];
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			writes.push(url);
+			return new Response(null, { status: 201 });
+		}));
+		socket.receive({ method: 'message', params: message('60', { from: { user_id: 'guest_1' }, body: { text: 'look', format: 'markdown', embeds: [{ kind: 'link', url: 'https://a.example' }, { embed_id: 'old', kind: 'upload', title: 'a.png' }] } }) });
+		const { sent, uploaded } = client.reattachUploads('60', ['old'], [{ file: new File(['png'], 'a.png', { type: 'image/png' }), title: 'a.png' }], { text: 'look', format: 'markdown' });
+		expect(socket.request('message').params).toEqual({ message_id: '60', room_id: 'general', body: { text: 'look', format: 'markdown', embeds: [{ kind: 'link', url: 'https://a.example' }, { kind: 'upload', title: 'a.png' }] } });
+		await socket.reply('message', { message_id: '60', embeds: [{ embed_id: 'new', kind: 'upload', write_url: 'http://fake.test/write/new' }] });
+		await expect(sent).resolves.toMatchObject({ message_id: '60' });
+		await uploaded;
+		expect(writes).toEqual(['http://fake.test/write/new']);
+	});
+
+	it('restores a message of files only that went for want of them, with them', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 201 })));
+		socket.receive({ method: 'message', params: message('61', { from: { user_id: 'guest_1' }, deleted: true, body: undefined }) });
+		const { sent } = client.reattachUploads('61', ['old'], [{ file: new File(['png'], 'a.png', { type: 'image/png' }), title: 'a.png' }], { text: '', format: 'markdown' });
+		expect(socket.request('message').params).toEqual({ message_id: '61', room_id: 'general', body: { text: '', format: 'markdown', embeds: [{ kind: 'upload', title: 'a.png' }] } });
+		await socket.reply('message', { message_id: '61', embeds: [{ embed_id: 'new', kind: 'upload', write_url: 'http://fake.test/write/new' }] });
+		await sent;
+	});
+
+	it('shows a written image from this device a while yet, until the server’s copy comes', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 201 })));
+		const done = client.writeFiles([{ file: new File(['png'], 'a.png', { type: 'image/png' }), title: 'a.png', preview: 'blob:x', embedId: 'e9', writeUrl: 'http://fake.test/write/e9' }]);
+		await vi.advanceTimersByTimeAsync(0);
+		await done;
+		expect(snapshot.uploads.e9).toMatchObject({ preview: 'blob:x', progress: 1 });
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(snapshot.uploads.e9).toBeUndefined();
+		vi.useRealTimers();
+	});
+
 	it('keeps a failed write visible', async () => {
 		vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 413 })));
 		const { uploaded } = client.sendFiles('general', '', [new File(['x'], 'big.bin')]);
@@ -499,7 +572,7 @@ describe('uploads', () => {
 		// A file renamed before sending goes out under its new name.
 		expect((socket.request('message').params.body as { embeds: unknown }).embeds).toEqual([{ kind: 'upload', title: 'standup notes' }]);
 		await socket.reply('message', { message_id: '53', embeds: [{ embed_id: 'embed_4', kind: 'upload', write_url: 'http://fake.test/write/z' }] });
-		await expect(voice.uploaded).rejects.toThrow(/does not accept this type/);
+		await expect(voice.uploaded).rejects.toThrow(/doesn’t take this type/);
 	});
 
 	it('uploads an avatar with a /avatar command carrying one upload embed', async () => {

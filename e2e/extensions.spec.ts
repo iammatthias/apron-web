@@ -65,8 +65,11 @@ test.describe('the server frame: title, description and avatar (§3.1), and the 
 		await expect(server.locator('.ap-connect-address')).toHaveText('wss://server.apron.chat/');
 		await expect(server.locator('img')).toHaveAttribute('src', GREEN);
 		await expect(page.locator('.ap-connect-server-desc strong')).toHaveText('tests');
-		// Recent: this server once, by its address, with the title it sent last; the copycat with its own address.
+		// Recent, once choosing a server again (signing in to this one, the card shows it, so Recent leaves it out):
+		// this server once, by its address, with the title it sent last; the copycat with its own address.
 		const recent = page.getByRole('group', { name: 'Recent servers' }).locator('.ap-connect-recent-item');
+		await expect(recent).toHaveCount(1);
+		await page.getByRole('button', { name: 'Change', exact: true }).click();
 		await expect(recent).toHaveCount(2);
 		await expect(recent.nth(0)).toContainText('Mock Chat');
 		await expect(recent.nth(0).locator('.ap-connect-address')).toHaveText('wss://server.apron.chat/');
@@ -88,7 +91,8 @@ test.describe('the server frame: title, description and avatar (§3.1), and the 
 
 test.describe('ext:permissions and ext:settings', () => {
 	test.describe('a guest who may not write', () => {
-		test.use({ knobs: { seed: 'rich', permissions: { write: false } } });
+		// A server with a way to sign in besides Guest (its sign-in page), so the bar offers Sign in.
+		test.use({ knobs: { seed: 'rich', permissions: { write: false }, server: { auth: ['guest', 'external'] } } });
 
 		test('reads, with sign-in offered in place of the composer and no reactions or joins; copies a selection, with nothing to move it to; reads a room it hasn’t joined by its link, and its threads', async ({ preview, page, context }) => {
 			await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -96,7 +100,7 @@ test.describe('ext:permissions and ext:settings', () => {
 
 			await test.step('reads, with sign-in offered in place of the composer, and no reactions or joins', async () => {
 				const bar = page.locator('.ap-composer-readonly');
-				await expect(bar).toContainText('You’re reading as a guest');
+				await expect(bar).toContainText('You’re reading as a guest. Sign in to post.');
 				await expect(bar.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 				await expect(preview.composer()).toHaveCount(0);
 				const welcome = page.locator(`article[data-message-id="${WELCOME}"]`);
@@ -139,6 +143,17 @@ test.describe('ext:permissions and ext:settings', () => {
 				await expect(thread).toHaveAttribute('aria-current', 'page');
 				expect(await preview.sent('room_join')).toEqual([]);
 			});
+		});
+	});
+
+	test.describe('a guest who may not write, on a server with no other way in', () => {
+		test.use({ knobs: { permissions: { write: false } } });
+
+		test('says to sign in, but offers no Sign in that would lead nowhere', async ({ preview, page }) => {
+			await preview.open();
+			const bar = page.locator('.ap-composer-readonly');
+			await expect(bar).toContainText('You’re reading as a guest. Sign in to post.');
+			await expect(bar.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
 		});
 	});
 
@@ -429,11 +444,10 @@ test.describe('text direction (§3.5.2)', () => {
 			// The room's description changed alone: its title goes back as written.
 			await page.getByTestId('room-actions').click();
 			await page.getByTestId('edit-room').click();
-			const dialog = page.getByRole('dialog', { name: 'Edit room', exact: true });
 			// The editor starts from the title as written.
-			await expect(dialog.getByRole('textbox', { name: 'Room title', exact: true })).toHaveValue(`engi${RLO}neering`);
-			await dialog.getByRole('textbox', { name: /description/i }).fill('About builds, and releases');
-			await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+			await expect(page.getByRole('textbox', { name: 'Room title', exact: true })).toHaveValue(`engi${RLO}neering`);
+			await page.getByTestId('description-sheet').getByRole('textbox', { name: /description/i }).fill('About builds, and releases');
+			await page.getByRole('button', { name: 'Save', exact: true }).click();
 			const saved = await preview.waitForSent('room_set', (p) => p.room_id === 'engineering');
 			expect(saved.description).toBe('About builds, and releases');
 			expect(saved.title ?? `engi${RLO}neering`).toBe(`engi${RLO}neering`);
@@ -448,5 +462,331 @@ test.describe('text direction (§3.5.2)', () => {
 		await expect(page.getByTestId('connect-server')).toContainText('Mock Chat');
 		await expect(page.locator('.ap-connect-server-desc')).toHaveText('Where we talk.');
 		expect(await overridesShown(page)).toEqual([]);
+	});
+});
+
+/**
+ * Waits for the command reference to close and the composer to have its caret back, before a key goes to it. The
+ * dialog's role leaves the page as the browser hides it (and focuses the field) at once, but the page puts the caret
+ * back a task later, as it hears it close (`Commands.close`) and takes the dialog away: a key pressed in between has no
+ * caret in the field, if a click in the reference took the selection there.
+ */
+async function referenceClosed(page: Preview['page']): Promise<void> {
+	await expect(page.locator('dialog.ap-cmdref')).toHaveCount(0);
+}
+
+test.describe('commands (ext:command_list)', () => {
+	const COMMANDS = [
+		{ name: 'help', group: 'all', description: 'List the commands that you can use' },
+		{ name: 'emoji add', group: 'role', description: 'Add a custom emoji', hint: ':<name>:', uses: ['body.embeds'], requires: ['body.embeds'] },
+		{ name: 'emoji remove', group: 'role', description: 'Remove a custom emoji', hint: ':<name>:' },
+		{ name: 'embed-terminal', group: 'all', description: 'Stream a terminal into this room', hint: '[<title>]', uses: ['room_id', 'reply_to'], requires: ['room_id'] },
+		{ name: 'approve', group: 'member', description: 'Approve the request that you reply to', uses: ['room_id', 'reply_to'], requires: ['reply_to'] },
+		{ name: 'ban', group: 'admin', description: 'Ban a user from the server', hint: '@user' },
+		{ name: 'server', group: 'admin', description: 'Show this server’s title, description, and avatar' },
+		{ name: 'server avatar', group: 'admin', description: 'Set this server’s avatar from one attached image, or clear it', uses: ['body.embeds'] },
+		{ name: 'server title', group: 'admin', description: 'Set this server’s title, or clear it', hint: '[<text>]' }
+	];
+
+	test.describe('listed', () => {
+		test.use({ knobs: { capabilities: ['ext:command_list'], commands: COMMANDS, account: true } });
+
+		test('are offered with apron-web’s own as a command is typed, forms after their first word, and all of them in the reference', async ({ preview, page }) => {
+			await preview.open();
+			const field = page.getByTestId('message-input');
+			const picker = page.getByRole('listbox', { name: 'Command suggestions', exact: true });
+			const reference = page.getByRole('dialog', { name: 'Commands', exact: true });
+
+			await test.step('the list is asked for on connecting, and offered as a command is typed', async () => {
+				// Signed in to an account with nothing kept on this device: the list is asked for on connecting, once. A
+				// command that requires a reply isn't offered outside one.
+				await preview.waitForSent('ext:command_list');
+				await field.click();
+				await page.keyboard.type('/');
+				await expect(picker.getByRole('option')).toHaveText([
+					/^\/help\s*List the commands/, /^\/emoji\s*add · remove\s*$/, /^\/embed-terminal\s*\[<title>\]\s*Stream/, /^\/ban\s*@user/, /^\/server\s*avatar · title/,
+					/^\/nick\s*<name>/, /^\/join\s/, /^\/leave\s/, /^\/topic\s/, /^\/kick\s/, /^\/invite\s/, /^\/live\s/, /^Browse all commands/
+				]);
+				await page.keyboard.type('emo');
+				await page.keyboard.press('Tab');
+				await expect(field).toHaveText('/emoji ');
+				await expect(picker.getByRole('option')).toHaveText([/^\/emoji add\s*:<name>:\s*Add a custom emoji/, /^\/emoji remove\s*:<name>:\s*Remove/, /^Browse all commands/]);
+				await page.keyboard.type('r');
+				await page.keyboard.press('Enter');
+				await expect(field).toHaveText('/emoji remove ');
+				await expect(picker).toHaveCount(0);
+			});
+
+			await test.step('the card stays as the command is filled out: its forms, then the one named, while its arguments are typed', async () => {
+				const card = page.getByTestId('command-card');
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/server ');
+				await expect(picker.getByRole('option')).toHaveText([/^\/server\s*Show this server/, /^\/server avatar\s*Set this server’s avatar/, /^\/server title\s*\[<text>\]\s*Set this server’s title/, /^Browse all commands/]);
+				await page.keyboard.type('avatar');
+				await expect(picker.getByRole('option')).toHaveText([/^\/server avatar/, /^Browse all commands/]);
+				// Its arguments typed: its entry alone stays shown, no longer a list.
+				await page.keyboard.type(' ');
+				await expect(picker).toHaveCount(0);
+				await expect(card.locator('dt')).toHaveText('/server avatar');
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/server title My server');
+				await expect(card.locator('dt')).toHaveText('/server title [<text>]');
+				await expect(card.locator('dd')).toHaveText(['Set this server’s title, or clear it']);
+				// Enter sends it, as ever, and the card goes with the draft.
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/embed-terminal Build');
+				await expect(card.locator('dt')).toHaveText('/embed-terminal [<title>]');
+				await expect(card.locator('dd').last()).toHaveText('In this room');
+				await expect(field).toHaveAttribute('aria-describedby', /-card$/);
+				await page.keyboard.press('Enter');
+				// It requires the room: it goes with the one it's typed in.
+				await preview.waitForSent('command', (params) => params.body?.text === '/embed-terminal Build' && params.room_id === 'general');
+				await expect(field).toHaveText('');
+				await expect(card).toHaveCount(0);
+			});
+
+			await test.step('/help opens every command, by who may use each, and asks for the list again', async () => {
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/help');
+				await page.keyboard.press('Enter');
+				await expect(reference).toBeVisible();
+				await expect(reference.getByRole('heading', { level: 3 })).toHaveText(['Everyone', 'Members', 'Roles', 'Admins', 'Built into the client']);
+				// Each command its /name and hint as code, its description and what using it takes; each form an entry of its own.
+				await expect(reference.locator('dt').first()).toHaveText('/help');
+				await expect(reference.locator('section', { hasText: 'Roles' }).locator('dt')).toHaveText(['/emoji add :<name>:', '/emoji remove :<name>:']);
+				await expect(reference.locator('dl > div', { hasText: '/approve' }).locator('dd')).toHaveText(['Approve the request that you reply to', 'Required: reply In this room']);
+				// The room it acts on is said apart from what it requires: apron-web names it.
+				await expect(reference.locator('dl > div', { hasText: '/embed-terminal' }).locator('dd')).toHaveText(['Stream a terminal into this room', 'In this room']);
+				await expect(reference.locator('dl > div', { hasText: '/emoji add' }).locator('dd')).toHaveText(['Add a custom emoji', 'Required: attachment']);
+				await expect(reference.getByRole('listbox')).toHaveCount(0);
+				await expect.poll(async () => (await preview.sent('ext:command_list')).length).toBe(2);
+				expect((await preview.sent('command')).filter((params) => params.body?.text === '/help')).toEqual([]);
+				await expect(field).toHaveText('');
+				await page.keyboard.press('Escape');
+				await referenceClosed(page);
+				await expect(field).toBeFocused();
+			});
+
+			await test.step('Browse all commands opens it too, leaving the draft as it is', async () => {
+				await page.keyboard.type('/emo');
+				await picker.getByRole('option', { name: 'Browse all commands' }).click();
+				await expect(reference).toBeVisible();
+				await expect(reference.getByRole('heading', { level: 3 }).first()).toHaveText('Everyone');
+				await reference.getByRole('button', { name: 'Close' }).click();
+				await referenceClosed(page);
+				await expect(field).toHaveText('/emo');
+			});
+
+			await test.step('pressing a command closes it and puts `/name ` in the composer, in place of the command typed', async () => {
+				// The caret moving reads the command again: its list shows.
+				await page.keyboard.press('End');
+				await picker.getByRole('option', { name: 'Browse all commands' }).click();
+				await expect(reference).toBeVisible();
+				await reference.getByRole('button', { name: 'Use /emoji add :<name>:' }).click();
+				await expect(reference).toHaveCount(0);
+				await expect(field).toHaveText('/emoji add ');
+				await expect(field).toBeFocused();
+				// From the keyboard too, a built-in one: Tab reaches it, Enter uses it.
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/help');
+				await page.keyboard.press('Enter');
+				await expect(reference).toBeVisible();
+				await reference.getByRole('button', { name: 'Use /nick <name>' }).focus();
+				await page.keyboard.press('Enter');
+				await expect(reference).toHaveCount(0);
+				await expect(field).toHaveText('/nick ');
+			});
+		});
+	});
+
+	test.describe('with one of apron-web’s own names', () => {
+		test.use({ knobs: { capabilities: ['ext:command_list'], commands: [...COMMANDS, { name: 'kick', group: 'admin', description: 'Remove a user, with a reason', hint: '@user [<reason>]', uses: ['room_id', 'body.mentions'], requires: ['body.mentions'] }], account: true } });
+
+		test('the server’s command takes its place: listed in its group, apron-web’s crossed out, and sent to the server', async ({ preview, page }) => {
+			await preview.open();
+			const field = page.getByTestId('message-input');
+			await preview.waitForSent('ext:command_list');
+			await field.click();
+			await page.keyboard.type('/kic');
+			await expect(page.getByRole('listbox', { name: 'Command suggestions', exact: true }).getByRole('option')).toHaveText([/^\/kick\s*@user \[<reason>\]\s*Remove a user, with a reason/, /^Browse all commands/]);
+			await page.keyboard.press('ControlOrMeta+a');
+			await page.keyboard.press('Backspace');
+			await page.keyboard.type('/help');
+			await page.keyboard.press('Enter');
+			const reference = page.getByRole('dialog', { name: 'Commands', exact: true });
+			await expect(reference.locator('section', { hasText: 'Admins' }).locator('dt')).toContainText(['/kick @user [<reason>]']);
+			const own = reference.locator('section', { hasText: 'Built into the client' }).locator('dl > div', { hasText: '/kick' });
+			await expect(own.locator('dt s')).toHaveText('/kick @user');
+			await expect(own.locator('dd').last()).toHaveText('Replaced by the server’s /kick');
+			await expect(own.getByRole('button')).toHaveCount(0);
+			await page.keyboard.press('Escape');
+			await referenceClosed(page);
+			await page.keyboard.type('/kick @bob');
+			await page.keyboard.press('Enter');
+			await preview.waitForSent('command', (params) => params.body?.text === '/kick @bob');
+			expect(await preview.sent('room_leave')).toEqual([]);
+		});
+	});
+
+	test.describe('to a guest', () => {
+		test.use({ knobs: { capabilities: ['ext:command_list'], commands: COMMANDS } });
+
+		test('are asked for as the first command starts, not on connecting, and stay through a dropped connection', async ({ preview, page }) => {
+			await preview.open();
+			const field = page.getByTestId('message-input');
+			await field.click();
+
+			await test.step('are asked for as the first command starts, not on connecting', async () => {
+				expect(await preview.sent('ext:command_list')).toEqual([]);
+				await page.keyboard.type('/em');
+				await expect(page.getByRole('listbox', { name: 'Command suggestions', exact: true }).getByRole('option')).toHaveText([/^\/emoji\s/, /^\/embed-terminal\s/, /^Browse all commands/]);
+				expect(await preview.sent('ext:command_list')).toHaveLength(1);
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+			});
+
+			await test.step('stay through a dropped connection, the card and all, and aren’t asked for again', async () => {
+				await page.keyboard.type('/ban x');
+				const card = page.getByTestId('command-card');
+				await expect(card).toContainText('Ban a user from the server');
+				expect(await preview.sent('ext:command_list')).toHaveLength(1);
+				// The server holds back its answers and drops every connection: the way back is held before signing in.
+				await page.evaluate(() => {
+					type Server = { sockets: Set<{ close(): void }>; receive: (socket: unknown, frame: unknown) => void; held?: unknown[][]; release?: () => void };
+					const server = (window as unknown as { __apronPreview: Server }).__apronPreview;
+					const receive = Object.getPrototypeOf(server).receive.bind(server);
+					const held: unknown[][] = (server.held = []);
+					server.receive = (socket, frame) => void held.push([socket, frame]);
+					server.release = () => {
+						server.receive = receive;
+						for (const [socket, frame] of held.splice(0)) receive(socket, frame);
+					};
+					for (const socket of [...server.sockets]) socket.close();
+				});
+				await expect.poll(() => page.evaluate(() => (window as unknown as { __apronPreview: { held: unknown[] } }).__apronPreview.held.length)).toBeGreaterThan(0);
+				await expect(card).toContainText('Ban a user from the server');
+				await expect(field).toHaveAttribute('aria-describedby', /-card$/);
+				await page.evaluate(() => (window as unknown as { __apronPreview: { release: () => void } }).__apronPreview.release());
+				// Signed in again, as the same guest.
+				await expect.poll(async () => (await preview.sent('auth')).length).toBe(2);
+				await page.keyboard.type('y');
+				await expect(card).toContainText('Ban a user from the server');
+				expect(await preview.sent('ext:command_list')).toHaveLength(1);
+			});
+		});
+	});
+
+	test.describe('that can’t be listed', () => {
+		// No service worker: the code it caches would reach the page past the route that holds it.
+		test.use({ serviceWorkers: 'block', knobs: { capabilities: ['ext:command_list'], commands: null } });
+
+		test('Browse all commands says the server’s couldn’t be loaded, and /help goes to the server', async ({ preview, page }) => {
+			// The commands' code, held until `/` is typed: the list shows as it arrives, not only at the next key.
+			const held: (() => Promise<void>)[] = [];
+			let holding = true;
+			await preview.routeScripts(async (route) => {
+				const response = await route.fetch();
+				const body = await response.text();
+				const go = () => route.fulfill({ response, body });
+				if (holding && body.includes('The server’s commands couldn’t be loaded.')) held.push(go);
+				else await go();
+			});
+			await preview.open();
+			const field = page.getByTestId('message-input');
+			await field.click();
+
+			await test.step('says in the reference, from Browse all commands, that the server’s couldn’t be loaded, over apron-web’s own', async () => {
+				await page.keyboard.type('/');
+				await expect(field).toHaveText('/');
+				// Held (or not yet asked for, on a busy machine): either way it comes after the `/`.
+				const browse = page.getByRole('listbox', { name: 'Command suggestions', exact: true }).getByRole('option', { name: /Browse all commands/ });
+				await expect(browse).toHaveCount(0);
+				holding = false;
+				await Promise.all(held.map((go) => go()));
+				await expect(browse).toBeVisible();
+				await browse.click();
+				const reference = page.getByRole('dialog', { name: 'Commands', exact: true });
+				await expect(reference).toContainText('The server’s commands couldn’t be loaded.');
+				await expect(reference.locator('section h3, section h2')).toHaveText(['Built into the client']);
+				await page.keyboard.press('Escape');
+				await referenceClosed(page);
+			});
+
+			await test.step('sends /help to the server while no list of its commands is known', async () => {
+				await page.keyboard.press('ControlOrMeta+a');
+				await page.keyboard.press('Backspace');
+				await page.keyboard.type('/help');
+				await page.keyboard.press('Enter');
+				await preview.waitForSent('command', (params) => params.body?.text === '/help');
+				await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toHaveCount(0);
+			});
+		});
+	});
+
+	test('without the extension, none are offered or asked for', async ({ preview, page }) => {
+		await preview.open();
+		await page.getByTestId('message-input').click();
+		await page.keyboard.type('/he');
+		await expect(page.getByTestId('message-input')).toHaveText('/he');
+		await expect(page.getByRole('listbox', { name: 'Command suggestions', exact: true })).toHaveCount(0);
+		expect(await preview.sent('ext:command_list')).toEqual([]);
+	});
+});
+
+test.describe('a text reaction (ext:text_reactions)', () => {
+	test('shows as its text without the brackets, and a tap reacts with the whole key', async ({ preview, page }) => {
+		await preview.open();
+		await preview.reactAs('grace', WELCOME, ['[Accept]']);
+		const chip = page.locator(`article[data-message-id="${WELCOME}"] [data-testid="reaction-chip"][data-emoji="[Accept]"]`);
+		await expect(chip.locator('.ap-rchip-text')).toHaveText('Accept');
+		await expect(chip.locator('.ap-rchip-placeholder')).toHaveCount(0);
+		await chip.click();
+		await preview.waitForSent('reactions', (p) => p.message_id === WELCOME && p.emojis.includes('[Accept]'));
+		await expect(chip).toContainText('2');
+	});
+});
+
+test.describe('suggested reactions (ext:suggest_reactions)', () => {
+	test.use({ knobs: { people: { linus: { name: 'Publicist Bot', roles: ['bot'] } } } });
+
+	const QUESTION = '@preview_guest Your post was proposed for publishing via #news by @ada. React with 👍 to accept, 👎 to decline, 🥷 to post the content anonymously.';
+	const SUGGEST = { emojis: ['👍', '👎', '🥷'], scope: 'mentioned', labels: { '👍': 'Publish', '👎': 'Don’t publish', '🥷': 'Publish without my name' } };
+
+	test('are offered as faded 0-count chips to those the scope covers, and a tap reacts with one', async ({ preview, page }) => {
+		await preview.open();
+		const post = await preview.post('general', 'grace', 'The launch notes are up: https://example.com/notes');
+		const question = await preview.post('general', 'linus', { text: QUESTION, format: 'markdown', mentions: ['preview_guest'] }, { reply_to: { message_id: post }, ext: { suggest_reactions: SUGGEST } });
+		const other = await preview.post('general', 'linus', { text: '@grace Your post was proposed too.', format: 'markdown', mentions: ['grace'] }, { ext: { suggest_reactions: SUGGEST } });
+		const chips = page.locator(`article[data-message-id="${question}"] [data-testid="reaction-chip"]`);
+
+		await test.step('in the sender’s order, faded, at 0, each with its label', async () => {
+			await expect(chips).toHaveCount(3);
+			expect(await chips.evaluateAll((all) => all.map((chip) => chip.getAttribute('data-emoji')))).toEqual(['👍', '👎', '🥷']);
+			await expect(chips.nth(2)).toHaveClass(/ap-rchip-suggested/);
+			await expect(chips.nth(2)).toHaveText('🥷0');
+			await expect(chips.nth(2)).toHaveAttribute('title', 'Publish without my name · React with 🥷');
+			// Not offered to those a "mentioned" scope leaves out.
+			await expect(page.locator(`article[data-message-id="${other}"] [data-testid="reaction-chip"]`)).toHaveCount(0);
+		});
+
+		await test.step('someone else’s reaction makes a chip real, in its place', async () => {
+			await preview.reactAs('ada', question, ['👍']);
+			await expect(chips.nth(0)).not.toHaveClass(/ap-rchip-suggested/);
+			await expect(chips.nth(0)).toHaveText('👍1');
+			await expect(chips.nth(1)).toHaveClass(/ap-rchip-suggested/);
+		});
+
+		await test.step('a tap reacts with the suggestion', async () => {
+			await chips.nth(2).click();
+			await preview.waitForSent('reactions', (p) => p.message_id === question && p.emojis.length === 1 && p.emojis[0] === '🥷');
+			await expect(chips.nth(2)).toHaveText('🥷1');
+			await expect(chips.nth(2)).toHaveAttribute('aria-pressed', 'true');
+			await expect(chips.nth(2)).not.toHaveClass(/ap-rchip-suggested/);
+		});
 	});
 });

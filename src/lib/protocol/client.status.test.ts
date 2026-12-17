@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDLE_RETRY_MS, type ChatClient, type ClientSnapshot } from './client';
 import { REQUEST_TIMEOUT_MS } from './client-internals';
 import { requestPasskey } from './webauthn';
-import { FakeSocket, settle, startClient, type ClientHarness } from '$lib/test/client';
+import { FakeSocket, afterBackoff, settle, startClient, type ClientHarness } from '$lib/test/client';
 
 vi.mock('./webauthn', () => ({ requestPasskey: vi.fn(), signalPasskeyLabel: vi.fn() }));
 
@@ -32,7 +32,7 @@ const statuses = () => socket.sent.filter((frame) => frame.method === 'status').
 
 async function greet(caps: string[] = ['rooms', 'status'], you: Record<string, unknown> = { user_id: 'guest_1', name: 'Guest' }, auth = ['guest']): Promise<void> {
 	socket.open();
-	socket.receive({ method: 'server', params: { apron: 10, auth, capabilities: caps } });
+	socket.receive({ method: 'server', params: { apron: 11, auth, capabilities: caps } });
 	await socket.reply('auth', { you });
 	if (caps.includes('rooms')) await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }] });
 }
@@ -54,7 +54,7 @@ describe('idle reports', () => {
 	it('sends status as a request with an id, and nothing before the auth result', async () => {
 		client.setIdle(true);
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'] } });
 		// Not signed in yet (§3.2): no status, even for a page already idle.
 		expect(socket.sent.map((frame) => frame.method)).toEqual(['auth']);
 		await socket.reply('auth', { you: { user_id: 'guest_1' } });
@@ -70,7 +70,7 @@ describe('idle reports', () => {
 		vi.advanceTimersByTime(60_000);
 		expect(statuses()).toEqual([]);
 		// A replacing server frame says nothing either.
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'status'] } });
 		expect(statuses()).toEqual([]);
 		client.setIdle(true);
 		expect(statuses()).toEqual([{ idle: 0 }]);
@@ -116,6 +116,7 @@ describe('idle reports', () => {
 		await greet();
 		client.setIdle(true);
 		await answer();
+		vi.advanceTimersByTime(5_000);
 		reconnect();
 		await greet();
 		// Idle since the page said so, before the reconnect.
@@ -224,21 +225,92 @@ describe('idle reports', () => {
 
 	it('sends no status to a server without the capability, push or not', async () => {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['activity'], push: { webpush: { key: 'BNcR' } } } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['activity'], push: { webpush: { vapid_key: 'BNcR' } } } });
 		await socket.reply('auth', { you: { user_id: 'guest_1' } });
 		client.setIdle(true);
 		client.setMute(true);
 		expect(statuses()).toEqual([]);
 		// A replacing server frame with the capability hears the current state.
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'] } });
 		expect(statuses()).toEqual([{ idle: 0 }]);
 	});
 });
 
 describe('mutes', () => {
+	/** Signed in to an account that can pause, then the connection goes; the next one isn't open yet. */
+	async function signedInThenDropped(): Promise<void> {
+		await greet(['rooms', 'status'], { user_id: 'guest_1' }, ['token', 'guest']);
+		client.useToken('apron_token');
+		vi.advanceTimersByTime(0);
+		socket = FakeSocket.latest();
+		await greet(['rooms', 'status'], { user_id: 'ada', name: 'Ada' }, ['token', 'guest']);
+		socket.drop();
+	}
+	const mutes = () => statuses().filter((params) => 'mute' in params);
+
+	it('pauses at once while the connection is away, and asks the server at the next sign-in', async () => {
+		await signedInThenDropped();
+		await client.setMute(3600);
+		await client.setMute(true, 'ops');
+		// Shown at once, with nothing sent: there is no connection.
+		expect(snapshot.mutedUntil).toBe(Date.now() + 3_600_000);
+		expect(snapshot.roomMutes).toEqual({ ops: true });
+		socket = afterBackoff(socket);
+		await greet(['rooms', 'status'], { user_id: 'ada', name: 'Ada' }, ['token', 'guest']);
+		expect(mutes()).toEqual([{ mute: 3600 }, { room_id: 'ops', mute: true }]);
+		// What the server had in effect, sent after the sign-in, doesn't undo what waits to go.
+		socket.receive({ method: 'status', params: { mute: false } });
+		socket.receive({ method: 'status', params: { room_id: 'ops', mute: false } });
+		expect(snapshot.mutedUntil).toBe(Date.now() + 3_600_000);
+		expect(snapshot.roomMutes).toEqual({ ops: true });
+		for (const frame of socket.sent.filter((sent) => sent.method === 'status')) socket.receive({ id: frame.id, result: {} });
+		await settle();
+		// Taken: from here the server's word holds again.
+		socket.receive({ method: 'status', params: { room_id: 'ops', mute: false } });
+		expect(snapshot.roomMutes).toBeUndefined();
+		expect(snapshot.mutedUntil).toBe(Date.now() + 3_600_000);
+	});
+
+	it('undoes a pause asked for while away that the server refuses, back to what it said', async () => {
+		await signedInThenDropped();
+		await client.setMute(true, 'ops');
+		expect(snapshot.roomMutes).toEqual({ ops: true });
+		socket = afterBackoff(socket);
+		await greet(['rooms', 'status'], { user_id: 'ada', name: 'Ada' }, ['token', 'guest']);
+		socket.receive({ method: 'status', params: { room_id: 'ops', mute: 60 } });
+		expect(snapshot.roomMutes).toEqual({ ops: true });
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		await answer(tooMany(5));
+		expect(warn).toHaveBeenCalled();
+		expect(snapshot.roomMutes).toEqual({ ops: Date.now() + 60_000 });
+	});
+
+	it('keeps a pause asked for while away through another drop, and drops it for another account', async () => {
+		await signedInThenDropped();
+		await client.setMute(true);
+		socket = afterBackoff(socket);
+		socket.open();
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['token', 'guest'], capabilities: ['rooms', 'status'] } });
+		// Gone again before signing in: still shown, still waiting.
+		socket.drop();
+		expect(snapshot.mutedUntil).toBe(true);
+		socket = afterBackoff(socket);
+		await greet(['rooms', 'status'], { user_id: 'bo', name: 'Bo' }, ['token', 'guest']);
+		// Signed in as someone else: theirs isn't Ada's, and nothing goes.
+		expect(mutes()).toEqual([]);
+		expect(snapshot.mutedUntil).toBeUndefined();
+	});
+
+	it('says a guest can’t pause, connected or not', async () => {
+		await greet();
+		await expect(client.setMute(true)).rejects.toThrow('Sign in to pause notifications');
+		socket.drop();
+		await expect(client.setMute(true)).rejects.toThrow('Sign in to pause notifications');
+	});
+
 	it('keeps a room\'s mute from the server\'s status for it (§4.5), joined or not', async () => {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'status'] } });
 		await socket.reply('auth', { you: { user_id: 'guest_1' } });
 		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }, { room_id: 'random', title: 'Random' }, { room_id: 'ops', title: 'Ops' }] });
 		const muted = () => Object.fromEntries(snapshot.rooms.map((room) => [room.id, room.mutedUntil]));
@@ -425,8 +497,8 @@ describe('your own status', () => {
 describe('server.status', () => {
 	it('takes the server as it is: status, its sign-ins and member changes all apply, and the strings server.status lists', async () => {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'status'], status: ['dnd'] } });
-		expect(snapshot.server?.apron).toBe(10);
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'status'], status: ['dnd'] } });
+		expect(snapshot.server?.apron).toBe(11);
 		expect(snapshot.server?.status).toEqual(['dnd']);
 		await socket.reply('auth', { you: { user_id: 'ada', status: 'online' } });
 		expect(snapshot.authenticated).toBe(true);
@@ -434,11 +506,11 @@ describe('server.status', () => {
 		client.setStatus('dnd').catch(() => undefined);
 		expect(socket.request('me').params).toEqual({ status: 'dnd' });
 		// It takes the strings listed, and a replacing frame without it leaves none.
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'], status: ['dnd', 'invisible', 7] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'], status: ['dnd', 'invisible', 7] } });
 		expect(snapshot.server?.status).toEqual(['dnd', 'invisible']);
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'] } });
 		expect(snapshot.server && Object.hasOwn(snapshot.server, 'status')).toBe(false);
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'], status: 'dnd' } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'], status: 'dnd' } });
 		expect(snapshot.server && Object.hasOwn(snapshot.server, 'status')).toBe(false);
 	});
 });
@@ -452,7 +524,7 @@ describe('server.status', () => {
 describe('kept statuses and sign-ins', () => {
 	function hello(): void {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'status'] } });
 	}
 
 	async function listed(you: Record<string, unknown>, members: Record<string, unknown>[]): Promise<void> {
@@ -493,7 +565,7 @@ describe('kept statuses and sign-ins', () => {
 		await listed({ user_id: 'ada', status: 'online' }, seen);
 		reconnect();
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['status'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['status'] } });
 		await socket.reply('auth', { you: { user_id: 'ada' } });
 		expect(snapshot.statusesBeforeResume).toBeUndefined();
 		expect(snapshot.heldStatuses).toBeUndefined();
@@ -558,7 +630,7 @@ describe('kept statuses and sign-ins', () => {
 describe('seen', () => {
 	function hello(): void {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'status'], status: ['dnd', 'invisible'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'status'], status: ['dnd', 'invisible'] } });
 	}
 
 	async function listed(you: Record<string, unknown>, users: Record<string, unknown>[]): Promise<void> {
@@ -636,7 +708,7 @@ describe('seen', () => {
 
 	it('shows no stale seen for someone who came back and went again while this page was away, until an object sets it again', async () => {
 		socket.open();
-		const server = { method: 'server', params: { apron: 10, auth: ['guest', 'token'], capabilities: ['history', 'rooms', 'status'] } };
+		const server = { method: 'server', params: { apron: 11, auth: ['guest', 'token'], capabilities: ['history', 'rooms', 'status'] } };
 		socket.receive(server);
 		await socket.reply('auth', { you: { user_id: 'ada', status: 'online' }, token: 'secret' });
 		const general = { room_id: 'general', log_id: '10', title: 'General', latest_log_id: '12', history_log_id: '10', members: [{ user_id: 'ada' }, { user_id: 'bo' }] };

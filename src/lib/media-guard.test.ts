@@ -26,6 +26,7 @@ describe('media loads only through the gate', () => {
 	it('loads media only in the design components that take a MediaSrc for it', () => {
 		// Each of these takes its image, video or audio as a `MediaSrc` prop, which only the gate makes.
 		expect(using(/<(?:img|video|audio|source|track|picture|image)\b|\bposter=|\bsrcset=/)).toEqual([
+			'lib/design/components/AnimatedImage.svelte',
 			'lib/design/components/AttachmentTile.svelte',
 			'lib/design/components/AudioPlayer.svelte',
 			'lib/design/components/Avatar.svelte',
@@ -35,6 +36,7 @@ describe('media loads only through the gate', () => {
 			'lib/design/components/EmbedCard.svelte',
 			'lib/design/components/EmbedMedia.svelte',
 			'lib/design/components/EmbedUpload.svelte',
+			'lib/design/components/EmojiKey.svelte',
 			'lib/design/components/MediaViewer.svelte',
 			'lib/design/components/MentionPicker.svelte',
 			'lib/design/components/ReactionBar.svelte',
@@ -73,10 +75,11 @@ describe('markup from anyone else goes through the one sanitizer', () => {
 		// Each of these inserts what `renderMarkdown`, `renderPlain`, `renderBio` or `sanitizeHtml` returned.
 		expect(using(/\{@html\b/)).toEqual([
 			'lib/components/ConnectScreen.svelte',
+			'lib/components/DescriptionText.svelte',
+			'lib/components/DocViewerHost.svelte',
 			'lib/components/DraftPreview.svelte',
 			'lib/components/ProfileCard.svelte',
 			'lib/components/ServerPane.svelte',
-			'lib/components/ThreadDescription.svelte',
 			'lib/design/components/EmbedHtml.svelte',
 			'lib/design/components/Message.svelte'
 		]);

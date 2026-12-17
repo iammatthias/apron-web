@@ -7,9 +7,10 @@
 	import type { NotificationPermissionState, NotificationTestResult } from '$lib/ui/notifications';
 	import type { WebPushPreference } from '$lib/ui/web-push';
 	import type { PausedUntil } from '$lib/ui/pause';
-	import { sidebarSections, threadsWithNews, type ThreadEntry } from '$lib/ui/timeline';
+	import { inHeldOrder, sidebarSections, threadsWithNews, type ThreadEntry } from '$lib/ui/timeline';
+	import { recentFirst } from '$lib/ui/private-rooms';
 	import { roomFaces } from '$lib/ui/faces';
-	import type { Face } from '$lib/design/components/types';
+	import type { Face, Federation } from '$lib/design/components/types';
 	import { listInBackground } from '$lib/ui/background-listing';
 	import { loadSidebarFolds, loadThreadFolds, saveSidebarFolds, saveThreadFolds } from '$lib/ui/storage';
 	import { NARROW_MAX } from '$lib/ui/breakpoints';
@@ -50,6 +51,10 @@
 		mentions: Record<string, number>;
 		/** Messages from others that landed in rooms and threads you weren't reading. */
 		unread: Record<string, number>;
+		/** How many of your actions couldn't send, by room and thread (a room's with its threads'): `PendingIndex.counts`. */
+		pending?: Readonly<Record<string, number>>;
+		/** A pending count was pressed: go to the oldest that couldn't send in that room or thread. */
+		onpending?: (roomId: string) => void;
 		displayName: string;
 		passkeyUnavailable?: string;
 		notificationsEnabled: boolean;
@@ -100,14 +105,72 @@
 		 */
 		drawRooms?: boolean;
 	}
-	let { drawRooms = true, client, session, backendLabel, people = [], roomSuggestions = [], serverLook, serverAddress, account, order = new RoomOrder(), threads, activeThread, mentions, unread, displayName = $bindable(), passkeyUnavailable, notificationsEnabled, notificationsSupported, notificationPermission, notifyScopes, onnotifications, onnotifyscopes, ontestnotifications, webPush, onwebpush, oninstallapp, pause, onpause, onresume, returnTo, onreturn, onroom, onthread, onopenthread, onjoin, onopenroom, onleavethread, oncreateroom, onnewthread, onnewprivate, onsignout, keptHistory, onsignin }: Props = $props();
+	let { drawRooms = true, client, session, backendLabel, people = [], roomSuggestions = [], serverLook, serverAddress, account, order = new RoomOrder(), threads, activeThread, mentions, unread, pending = {}, onpending, displayName = $bindable(), passkeyUnavailable, notificationsEnabled, notificationsSupported, notificationPermission, notifyScopes, onnotifications, onnotifyscopes, ontestnotifications, webPush, onwebpush, oninstallapp, pause, onpause, onresume, returnTo, onreturn, onroom, onthread, onopenthread, onjoin, onopenroom, onleavethread, oncreateroom, onnewthread, onnewprivate, onsignout, keptHistory, onsignin }: Props = $props();
 	/** The head's server button: the server pane sits beside it. */
 	let serverHead = $state<HTMLButtonElement | undefined>();
 	/** Threads are listed under their parent, not as rooms of their own; private rooms in a list of their own. */
 	let sections = $derived(sidebarSections(session.rooms));
-	/** Each in the order kept on this device: the order rooms arrive in is the server's, and may differ on each visit. */
+	/** Rooms in the order kept on this device: the order rooms arrive in is the server's, and may differ on each visit. */
 	let rooms = $derived(order.sort(sections.rooms));
-	let privateRooms = $derived(order.sort(sections.private));
+	/**
+	 * Private rooms most recently active first, counting their joined threads (`recentFirst`), the kept order breaking
+	 * ties; held while the pointer or keyboard is on the list (`privateHeld`).
+	 */
+	let privateRooms = $derived.by(() => {
+		const live = recentFirst(order.sort(sections.private), threadsOf);
+		return privateHeld && holdsStill() ? inHeldOrder(live, privateHeld) : live;
+	});
+	/**
+	 * The Private list's order while the pointer is on it, or keyboard focus is in it: a message elsewhere moves its room
+	 * up once the pointer leaves, so a row never slides out from under a click (as a room's threads hold, `ThreadList`).
+	 */
+	let privateHeld = $state.raw<string[] | undefined>();
+	const holdingPrivate = { pointer: false, focus: false };
+	/**
+	 * Whether the list still holds: a row the keyboard was on that goes (a room left) can take focus with it without a
+	 * `focusout`, so the keyboard's hold counts only while focus is still in the list.
+	 */
+	const holdsStill = () => holdingPrivate.pointer || (holdingPrivate.focus && privateList?.contains(document.activeElement) === true);
+	function holdPrivate(by: keyof typeof holdingPrivate, on: boolean): void {
+		holdingPrivate[by] = on;
+		holdingPrivate.focus &&= privateList?.contains(document.activeElement) === true;
+		if (holdsStill()) privateHeld ??= privateRooms.map((room) => room.id);
+		else privateHeld = undefined;
+	}
+	/** The Private list, while it's drawn (`holdsPrivate`). */
+	let privateList: HTMLElement | undefined;
+	/**
+	 * Holds Private's order while the pointer or keyboard is on its list (`holdPrivate`), and lets go once the list is
+	 * gone, as a folded or emptied section takes it away without a `pointerleave` or `focusout`.
+	 */
+	function holdsPrivate(node: HTMLElement, section: Section): ActionReturn<Section> {
+		if (section !== 'private') return {};
+		privateList = node;
+		const enter = () => holdPrivate('pointer', true);
+		const leave = () => holdPrivate('pointer', false);
+		// A click focuses the row too, and that focus can stay after the pointer leaves: only the keyboard's holds.
+		const focusIn = (event: FocusEvent) => {
+			if (event.target instanceof Element && event.target.matches(':focus-visible')) holdPrivate('focus', true);
+		};
+		const focusOut = (event: FocusEvent) => {
+			if (!(event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) holdPrivate('focus', false);
+		};
+		node.addEventListener('pointerenter', enter);
+		node.addEventListener('pointerleave', leave);
+		node.addEventListener('focusin', focusIn);
+		node.addEventListener('focusout', focusOut);
+		return {
+			destroy() {
+				node.removeEventListener('pointerenter', enter);
+				node.removeEventListener('pointerleave', leave);
+				node.removeEventListener('focusin', focusIn);
+				node.removeEventListener('focusout', focusOut);
+				if (privateList === node) privateList = undefined;
+				holdingPrivate.pointer = holdingPrivate.focus = false;
+				privateHeld = undefined;
+			}
+		};
+	}
 	// A room listed for the first time takes the next place, so the order holds from then on.
 	$effect(() => {
 		void order.order;
@@ -130,13 +193,15 @@
 	/**
 	 * Makes a section's list one rooms are dragged in, once the drag code has come: it's in the on-demand chunk, fetched
 	 * shortly after the page settles, or as soon as a pointer comes over the list, so it adds nothing to what the page
-	 * loads to start. Until then a room can't be dragged (Alt+↑/↓ still move it, and a click still opens it). The list is
+	 * loads to start. Until then a room can't be dragged (Alt+↑/↓ still move it, and a click still opens it). Only Rooms' list is reorderable; Private's goes by activity. The list is
 	 * marked `data-reorderable` once it can.
 	 */
 	function reorderable(node: HTMLElement, section: Section): ActionReturn<Section> {
+		// Private is in order of activity, not one of your own.
+		if (section === 'private') return {};
 		let drag: { destroy(): void } | undefined;
 		let gone = false;
-		// Asked by either list, at most every 30 s: a load that failed (offline, say) is tried again by a later pointer, or
+		// Asked by the list, at most every 30 s: a load that failed (offline, say) is tried again by a later pointer, or
 		// by anything else that loads the chunk (a dialog opening), not by every pointer that crosses a row, each of which
 		// would fetch again (and say Apron was updated).
 		const ask = () => {
@@ -148,7 +213,7 @@
 		void roomDrag.whenLoaded().then((dragRooms) => {
 			if (gone) return;
 			node.removeEventListener('pointerover', ask);
-			drag = dragRooms(node, { holdMs: HOLD_MS, slopPx: MOUSE_SLOP, settleMs: FLIP_MS, onlift: () => carry(section), onmove: (ids) => carry(section, ids), ondrop: (id, ids) => drop(section, id, ids) });
+			drag = dragRooms(node, { holdMs: HOLD_MS, slopPx: MOUSE_SLOP, get settleMs() { return flipMs(); }, onlift: () => carry(section), onmove: (ids) => carry(section, ids), ondrop: (id, ids) => drop(section, id, ids) });
 			node.dataset.reorderable = '';
 		});
 		return {
@@ -159,8 +224,9 @@
 			}
 		};
 	}
-	/** How long the other rooms take to make way, and the one let go to slide into its place; none for reduced motion. */
-	const FLIP_MS = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150;
+	const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined;
+	/** How long the other rooms take to make way, and the one let go to slide into its place; none for reduced motion, as it is at the drag (it can change while the app is open). */
+	const flipMs = (): number => (reducedMotion?.matches ? 0 : 150);
 	type Section = 'rooms' | 'private';
 	/** Each section's rooms while one is carried in it, as they'd land; none between drags. */
 	let carried = $state.raw<Partial<Record<Section, RoomSnapshot[]>>>({});
@@ -250,6 +316,22 @@
 	let canCreateRoom = $derived(session.canManageRooms && session.steady && !session.readOnly);
 	/** Visible rooms this user hasn't joined (or has left), from the latest `room_list`. */
 	let unjoined = $derived((session.snapshot.directory ?? []).filter((listing) => !listing.joined));
+	const NO_FEDERATION: Record<string, Federation> = {};
+	/**
+	 * How each room is shared with other servers (`ext:remote`, `directory.federation`), by `room_id`: a globe on its
+	 * row. Worked out with the lists, not each row, and nothing without the extension. A thread's is on its entry
+	 * (`ThreadEntry.federation`).
+	 */
+	let federated = $derived.by((): Record<string, Federation> => {
+		if (!directory.remoteUsers) return NO_FEDERATION;
+		const shared: Record<string, Federation> = {};
+		for (const room of [...session.rooms, ...unjoined]) {
+			if (room.parentRoomId !== undefined) continue;
+			const federation = directory.federation(room);
+			if (federation) shared[room.id] = federation;
+		}
+		return shared;
+	});
 	/** Threads of the active room this user hasn't joined, once `room_list` has listed them. */
 	// From the same source as the room's thread cards: a held view's listing while it shows, so they change over together.
 	let otherThreads = $derived(canBrowse ? (session.threadSource(session.activeRoomId).directory ?? []).filter((listing) => !listing.joined) : []);
@@ -310,42 +392,43 @@
 </script>
 
 <!-- A room's row, with its threads under it while it's open (and only those with news while it isn't, or is folded); a private room's with its faces. -->
-{#snippet roomRow(room: RoomSnapshot, faces?: Face[])}
+{#snippet roomRow(room: RoomSnapshot, faces: Face[] | undefined, movable: boolean)}
 	{@const active = room.id === session.activeRoomId}
 	{@const current = active && !activeThread}
 	{@const isFolded = threadsFolded.includes(room.id)}
 	<!-- What's new in the room itself (its threads show their own): none while you're reading it. The Private list says it's private: no lock there. -->
 	<RoomItem
-		room={room.id} name={room.title} title={room.untitled ? room.id : undefined} private={faces ? false : room.private} {faces} muted={room.mutedUntil !== undefined} active={current}
-		unread={current ? 0 : (unread[room.id] ?? 0)} mentions={current ? 0 : (mentions[room.id] ?? 0)} unreadTestid="room-unread" loading={room.recovering && !session.reconnectQuiet} keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+		room={room.id} name={room.title} title={room.untitled ? room.id : undefined} private={faces ? false : room.private} federation={federated[room.id]} {faces} muted={room.mutedUntil !== undefined} active={current}
+		unread={current ? 0 : (unread[room.id] ?? 0)} mentions={current ? 0 : (mentions[room.id] ?? 0)} unreadTestid="room-unread" pending={pending[room.id]} onpending={onpending && (() => onpending(room.id))} loading={room.recovering && !session.reconnectQuiet} keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
 		onselect={() => pickRoom(room, current)} onnewthread={active && canCreateRoom ? () => onnewthread(room) : undefined} newThreadTestid="create-thread"
 		onexpand={active && isFolded ? () => foldThreads(room.id, false) : undefined} expandTestid="expand-threads"
 	/>
 	{#if reordering}
 		<!-- While a room is carried, every room's threads are folded away. -->
 	{:else if active && !isFolded}
-		<ThreadList roomId={room.id} roomTitle={room.title} {threads} others={otherThreads} foldInactive {activeThread} {mentions} {unread} muted={session.snapshot.roomMutes} canJoin={canJoinThreads} {onthread} onopen={onopenthread} {onjoin} onleave={onleavethread} />
+		<ThreadList roomId={room.id} roomTitle={room.title} {threads} others={otherThreads} foldInactive {activeThread} {mentions} {unread} muted={session.snapshot.roomMutes} canJoin={canJoinThreads} {pending} {onpending} {onthread} onopen={onopenthread} {onjoin} onleave={onleavethread} />
 	{:else}
 		<!-- Under a room that isn't open (or is folded, when its row has a … that unfolds it), only its joined threads with news, so activity there isn't missed; and the one open in it, which stays while you read it. -->
 		{@const news = threadsWithNews(threadsOf.get(room.id) ?? [], room.id, unread, mentions)}
 		{@const kept = active ? threads.filter((entry) => entry.id === activeThread || news.some((other) => other.id === entry.id)) : news}
 		{#if kept.length > 0}
-			<ThreadList roomId={room.id} roomTitle={room.title} threads={kept} others={[]} activeThread={active ? activeThread : undefined} {mentions} {unread} muted={session.snapshot.roomMutes} canJoin={canJoinThreads} {onthread} onopen={onopenthread} {onjoin} onleave={onleavethread} />
+			<ThreadList roomId={room.id} roomTitle={room.title} threads={kept} others={[]} activeThread={active ? activeThread : undefined} {mentions} {unread} muted={session.snapshot.roomMutes} canJoin={canJoinThreads} {pending} {onpending} {onthread} onopen={onopenthread} {onjoin} onleave={onleavethread} />
 		{/if}
 	{/if}
 {/snippet}
 
-<!-- A section's rooms, in an order that can be changed: dragged by their rows, or moved with Alt+↑/↓. -->
+<!-- A section's rooms: in Rooms, in an order that can be changed, dragged by their rows or moved with Alt+↑/↓; in Private, by activity. -->
 {#snippet roomList(section: Section, list: RoomSnapshot[], withFaces: boolean)}
 	{@const items = carried[section] ?? steady(section, list)}
 	<!-- The rows inside are the controls; the list takes their keys to reorder them. -->
+	<!-- Private's order is by activity (held while you're on it, `holdsPrivate`), so only Rooms' can be changed. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="ap-roomlist" use:reorderable={section} onkeydown={(event) => reorderKey(event, list)}>
+	<div class="ap-roomlist" use:reorderable={section} use:holdsPrivate={section} onkeydown={section === 'rooms' ? (event) => reorderKey(event, list) : undefined}>
 		{#each items as listedRoom (listedRoom.id)}
 			<!-- Each row takes its room as it is now on its own, so a message redraws (and marks to check) only its room's row. -->
 			{@const room = session.room(listedRoom.id) ?? listedRoom}
 			<!-- The others make way for a carried room; a fold or a new room isn't animated. -->
-			<div class="ap-roomblock" animate:flip={{ duration: reordering ? FLIP_MS : 0 }}>{@render roomRow(room, withFaces ? roomFaces(room, session.you) : undefined)}</div>
+			<div class="ap-roomblock" animate:flip={{ duration: reordering ? flipMs() : 0 }}>{@render roomRow(room, withFaces ? roomFaces(room, session.you) : undefined, section === 'rooms')}</div>
 		{/each}
 	</div>
 {/snippet}
@@ -375,7 +458,7 @@
 						{@const members = listing.memberCount ?? listing.members.length}
 						{@const count = members > 0 ? `${members} ${members === 1 ? 'member' : 'members'}` : ''}
 						<!-- Picking one opens it to read without joining (joining shows everyone in it), and it shows as open as a joined room does; the header's Join, or posting there, joins it. -->
-						<RoomItem room={listing.id} name={listing.title} topic={count || undefined} listed active={listing.id === session.activeRoomId && !activeThread} onselect={() => onopenroom(listing.id)} />
+						<RoomItem room={listing.id} name={listing.title} topic={count || undefined} federation={federated[listing.id]} listed active={listing.id === session.activeRoomId && !activeThread} onselect={() => onopenroom(listing.id)} />
 						<!-- The one open to read without joining lists its threads under it, to explore them without joining either. -->
 						{#if listing.id === session.activeRoomId}
 							<ThreadList
@@ -399,5 +482,5 @@
 	<ProfileBar {client} {session} {backendLabel} bind:displayName {passkeyUnavailable} {notificationsEnabled} {notificationsSupported} {notificationPermission} {notifyScopes} {onnotifications} {onnotifyscopes} {ontestnotifications} {webPush} {onwebpush} {oninstallapp} {pause} {onpause} {onresume} {onsignout} {keptHistory} {onsignin} />
 </aside>
 
-{#if createOpen && newRoomDialog.component}{@const NewRoomDialog = newRoomDialog.component}<NewRoomDialog {client} enabled={canCreateRoom} {people} rooms={roomSuggestions} oncreated={oncreateroom} onclose={() => (createOpen = false)} />{/if}
+{#if createOpen && newRoomDialog.component}{@const NewRoomDialog = newRoomDialog.component}<NewRoomDialog {client} enabled={canCreateRoom && session.reachable} waiting={session.reachable ? undefined : `Create rooms once ${session.offline ? 'you’re back online' : 'reconnected'}`} {people} rooms={roomSuggestions} oncreated={oncreateroom} onclose={() => (createOpen = false)} />{/if}
 

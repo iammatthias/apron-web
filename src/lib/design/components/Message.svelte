@@ -1,4 +1,6 @@
 <script module lang="ts">
+	import Lock from '@lucide/svelte/icons/lock';
+	import X from '@lucide/svelte/icons/x';
 	import type { MessageHandlers } from './types';
 	import { longPress } from './hold';
 
@@ -16,14 +18,15 @@
 	import ReplyPreview from './ReplyPreview.svelte';
 	import RoleBadges from './RoleBadges.svelte';
 	import TypingDots from './TypingDots.svelte';
-	import * as icons from './ActionIcons.svelte';
+	import * as icons from './Icons.svelte';
 	import { messageDock, type DockClaim } from './message-dock.svelte';
 	import type { MessageAction, MessageEmbed, MessageTestids, MessageView } from './types';
-	import { times } from './util';
+	import { editedMark, times } from './util';
+	import PendingMarks from './PendingMarks.svelte';
 
 	/**
 	 * One message row, drawn from a MessageView. The header, body and reactions are its own; the quote, the messages,
-	 * rooms and threads its links point to, the embeds, the hover toolbar and the editor are parts it adds only to the
+	 * rooms and threads its links point to, the embeds and the hover toolbar are parts it adds only to the
 	 * rows that have them. The toolbar is the dock's (`message-dock.svelte.ts`), the only one, moved into whichever row a
 	 * pointer, focus or long press reaches; a row reached while another is using it shows none until reached again.
 	 */
@@ -31,12 +34,10 @@
 		view: MessageView;
 		on?: MessageHandlers;
 		testids?: MessageTestids;
-		/** In place of the body while the message is being edited, such as your MessageEditor. Pass it to that row only. */
-		editor?: Snippet<[MessageView]>;
 		/** Draws one embed, in place of the design system's Embed. */
 		embed?: Snippet<[MessageEmbed]>;
 	}
-	let { view, on = NONE, testids, editor, embed }: Props = $props();
+	let { view, on = NONE, testids, embed }: Props = $props();
 
 	/**
 	 * It holds the dock: its toolbar is in the row, in its slot. Not state: moving the toolbar between rows changes
@@ -71,6 +72,8 @@
 
 	const t = $derived(times(view.timestamp, view.time));
 	const quoted = $derived(Boolean(view.reply) && !view.deleted);
+	/** Marks of your actions not yet confirmed, at the end of its text line. */
+	const marked = $derived(Boolean(view.pending?.length));
 	const grouped = $derived(view.grouped && !quoted);
 	/** A check column: select mode, on a message you may pick. */
 	const checkable = $derived(Boolean(view.selecting && view.caps?.select));
@@ -89,6 +92,7 @@
 		docked = messageDock.claim(claim, taking);
 		wanting = !docked;
 		if (!docked) return;
+		messageDock.place();
 		// Into its slot now, from the event that reached it; the first time, the slot takes it as it's drawn.
 		if (slot) slot.append(messageDock.host);
 		else reached = true;
@@ -111,11 +115,13 @@
 	/**
 	 * The toolbar's actions, in order: React first, beside the quick reactions; the rarer ones wait behind ⋯. Each
 	 * shows as its icon, its `key` (Reply's `r`, Edit's `e`, which `keydown` handles) badged for the keyboard. Touch's
-	 * menu (`held`) keeps only React and Reply up front, with everything else behind ⋯, and offers Copy text, since its
-	 * rows take no text selection.
+	 * menu (`held`) keeps only React and Reply up front, with everything else behind ⋯. Copy text, below Copy link,
+	 * copies the text as written (Markdown and all), which touch's rows, taking no text selection, can't give otherwise.
 	 */
 	function actions(): { quick: MessageAction[]; items: MessageAction[]; more?: MessageAction[] } {
 		const can = caps!;
+		// Not connected: what asks the server shows disabled, saying it waits; React, Edit and Delete are queued, so work.
+		const later = (title: string): Partial<MessageAction> => (can.waiting ? { disabled: true, title: `${title}: available when you’re back online` } : {});
 		// One press reacts, as a chip does: pressed where the reaction is already yours (❤ and ❤️ are one).
 		const bare = (emoji: string) => emoji.replace(/\uFE0F/g, '');
 		const mine = new Set((view.reactions ?? []).filter((c) => c.mine).map((c) => bare(c.emoji)));
@@ -127,25 +133,25 @@
 				if (held && row) release(row);
 			} }))
 			: [];
-		const unreplied: MessageAction | undefined = view.deleted && can.removeReply ? { id: 'unreply', label: 'Remove reply reference', title: 'Remove reply', glyph: 'Remove reply', icon: icons.unlink, onclick: () => on.removeReply?.(view) } : undefined;
+		const unreplied: MessageAction | undefined = view.deleted && can.removeReply ? { id: 'unreply', label: 'Remove reply reference', title: 'Remove reply', glyph: 'Remove reply', icon: icons.unlink, onclick: () => on.removeReply?.(view), ...later('Remove reply') } : undefined;
 		const reply: MessageAction | undefined = can.reply ? { id: 'reply', label: 'Reply to message', title: 'Reply', glyph: 'Reply', icon: icons.reply, key: 'R', onclick: () => on.reply?.(view) } : undefined;
 		const react: MessageAction | undefined = can.react && !view.deleted
 			? { id: 'react', label: 'React', title: 'React', icon: icons.smilePlus, popup: true, expanded: on.picking?.(view), attach: on.pickAnchor, onclick: (event) => on.pick?.(view, event.currentTarget as HTMLElement) }
 			: undefined;
-		const thread: MessageAction | undefined = can.startThread ? { id: 'thread', label: 'Start thread', title: 'Thread', glyph: 'Thread', icon: icons.thread, onclick: () => on.startThread?.(view) } : undefined;
+		const thread: MessageAction | undefined = can.startThread ? { id: 'thread', label: 'Start thread', title: 'Thread', glyph: 'Thread', icon: icons.messageSquarePlus, onclick: () => on.startThread?.(view), ...later('Thread') } : undefined;
 		const edit: MessageAction | undefined = can.edit ? { id: 'edit', label: 'Edit message', title: 'Edit', glyph: 'Edit', icon: icons.pencil, key: 'E', onclick: () => ((held = false), on.edit?.(view)) } : undefined;
-		const unreply: MessageAction | undefined = can.edit && !can.textOnly && view.reply ? { id: 'unreply', label: 'Remove reply reference', title: 'Remove reply', glyph: 'Remove reply', icon: icons.unlink, onclick: () => on.removeReply?.(view) } : undefined;
-		const select: MessageAction | undefined = can.select ? { id: 'select', label: 'Select message', title: 'Select', glyph: 'Select', icon: icons.squareCheck, testid: testids?.select, onclick: () => ((held = false), on.beginSelect?.(view)) } : undefined;
-		const copy: MessageAction | undefined = held && view.body && on.copyText ? { id: 'copy', label: 'Copy text', title: 'Copy text', glyph: 'Copy text', icon: icons.copy, done: { label: 'Text copied', glyph: 'Copied' }, onclick: () => on.copyText?.(view) } : undefined;
+		const unreply: MessageAction | undefined = can.edit && !can.textOnly && view.reply ? { id: 'unreply', label: 'Remove reply reference', title: 'Remove reply', glyph: 'Remove reply', icon: icons.unlink, onclick: () => on.removeReply?.(view), ...later('Remove reply') } : undefined;
+		const select: MessageAction | undefined = can.select ? { id: 'select', label: 'Select message', title: 'Select', glyph: 'Select', icon: icons.squareCheckBig, testid: testids?.select, onclick: () => ((held = false), on.beginSelect?.(view)) } : undefined;
 		const link: MessageAction | undefined = can.link ? { id: 'link', label: 'Copy link to message', title: 'Copy link', glyph: 'Copy link', icon: icons.link, done: { label: 'Link copied', glyph: 'Copied' }, onclick: () => on.copyLink?.(view) } : undefined;
+		const copy: MessageAction | undefined = view.body && !view.deleted && on.copyText ? { id: 'copy', label: 'Copy text', title: 'Copy text', glyph: 'Copy text', icon: icons.copy, done: { label: 'Text copied', glyph: 'Copied' }, onclick: () => on.copyText?.(view) } : undefined;
 		const remove: MessageAction | undefined = can.edit && !can.textOnly ? { id: 'delete', label: 'Delete message', title: 'Delete', glyph: 'Delete', icon: icons.trash, danger: true, onclick: () => on.delete?.(view) } : undefined;
 		const present = (list: Array<MessageAction | undefined>) => list.filter((it): it is MessageAction => it !== undefined);
 		if (held) {
 			const front = present([react, reply]);
-			const rest = present([unreplied, thread, edit, select, copy, link, unreply, remove]);
+			const rest = present([unreplied, thread, edit, select, link, copy, unreply, remove]);
 			return front.length ? { quick, items: front, more: rest } : { quick, items: rest };
 		}
-		const more = present([unreply, select, link, remove]);
+		const more = present([unreply, select, link, copy, remove]);
 		return { quick, items: present([unreplied, react, reply, thread, edit]), ...(more.length ? { more } : {}) };
 	}
 
@@ -305,8 +311,15 @@
 	}
 
 	// What its body's decorations follow, each a value of its own: a new view with the same body (select mode, a
-	// reaction) changes none of them, so the code blocks aren't decorated again.
-	const bodyHtml = $derived(view.body?.html);
+	// reaction) changes none of them, so the code blocks aren't decorated again. The html is the body with its edited
+	// mark, as the template draws it: the mark coming or going redraws the body, which is then decorated again. Only
+	// the decorations read it, so a row with neither code nor tasks never works it out (perf budget): the template
+	// writes the same expression inline.
+	const bodyHtml = $derived.by(() => {
+		const { body, edited, editedBy, editedAt, writing, waiting } = view;
+		if (!body) return undefined;
+		return (edited || editedBy) && !writing && !waiting ? body.html + editedMark(editedBy, editedAt, testids?.edited) : body.html;
+	});
 	const bodyCode = $derived(Boolean(view.body?.code));
 	const bodyTasks = $derived(Boolean(view.body?.tasks));
 	const notice = $derived(Boolean(view.system && view.scope));
@@ -363,10 +376,15 @@
 
 <!-- Every row marks itself a timeline item, for whoever scrolls the timeline. -->
 {#if view.system && view.scope}
-	<!-- A scoped notice: a left-aligned card titled by its sender as the server names it (§3.3). -->
+	<!-- A scoped notice: a card in the text column, titled by its sender as the server names it (§3.3), the time beside
+	     the name as on a message; a transient one has a × that puts it away. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 	<article class={['ap-notice', view.scope === 'private' && 'ap-notice-private']} data-message-id={view.id} data-scope={view.scope} data-timeline-item="" data-testid={testids?.row} tabindex="-1" onclick={click}>
-		<div class="ap-notice-head"><span class="ap-notice-title">{view.sender.name}</span>{#if t.short}<time class="ap-notice-time" datetime={t.iso} title={t.exact}>{t.short}</time>{/if}</div>
+		<div class="ap-notice-head">
+			{#if view.scope === 'private'}<Lock class="ap-icon" />{/if}
+			<span class="ap-notice-title">{view.sender.name}</span>{#if t.short}<time class="ap-notice-time" datetime={t.iso} title={t.exact}>{t.short}</time>{/if}
+			{#if on.dismiss}<button type="button" class="ap-iconbtn ap-notice-dismiss" aria-label="Dismiss notice" title="Dismiss" onclick={() => on.dismiss?.(view)}><X class="ap-x" aria-hidden="true" /></button>{/if}
+		</div>
 		<div class="ap-notice-body">{#if view.deleted}<span class="ap-msg-tomb">Message deleted</span>{:else}<div class={['ap-msg-text', !view.body?.markdown && 'ap-msg-plain']} {@attach view.body?.code && code}>{@html view.body?.html ?? ''}</div>{/if}</div>
 	</article>
 {:else if view.system}
@@ -378,9 +396,11 @@
 		{#if t.short}<time class="ap-msg-system-time" datetime={t.iso} title={t.exact}>{t.short}</time>{/if}
 	</article>
 {:else}
+	{#snippet marks()}<PendingMarks marks={view.pending!} onopen={on.pending && ((id, anchor) => on.pending!(view, id, anchor))} testid={testids?.pending} />{/snippet}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 	<article
-		class={['ap-msg', grouped && 'ap-msg-grouped', view.mention && 'ap-msg-mention', view.pinged && 'ap-msg-pinged', view.highlighted && 'ap-msg-highlighted', checkable && 'ap-msg-selectable', checkable && view.selected && 'ap-msg-selected', touch && !held && !view.selecting && 'ap-msg-dismissed', held && 'ap-msg-held']}
+		class={['ap-msg', grouped && 'ap-msg-grouped', view.mention && 'ap-msg-mention', view.pinged && 'ap-msg-pinged', view.highlighted && 'ap-msg-highlighted', checkable && 'ap-msg-selectable', checkable && view.selected && 'ap-msg-selected', touch && !held && !view.selecting && 'ap-msg-dismissed', held && 'ap-msg-held', (view.edited || view.editedBy) && view.body && !view.writing && !view.waiting && !view.deleted && 'ap-msg-is-edited', marked && 'ap-has-marks', view.unconfirmed && 'ap-msg-unconfirmed', view.editing && 'ap-msg-editing']}
+		style:--ap-marks={marked ? view.pending!.length : undefined}
 		data-message-id={view.id}
 		data-timeline-item=""
 		data-testid={testids?.row}
@@ -396,10 +416,10 @@
 		onpointercancel={cancelPress}
 		oncontextmenu={contextmenu}
 	>
-		{#if quoted}<div class="ap-msg-reply"><ReplyPreview reply={view.reply!} onjump={on.jump} data-testid={testids?.reply} /></div>{/if}
+		{#if quoted}<div class="ap-msg-reply"><ReplyPreview reply={view.reply!} onjump={on.jump && ((id) => on.jump!(id, view))} data-testid={testids?.reply} /></div>{/if}
 		{#if checkable}<span class="ap-msg-check" role="checkbox" aria-checked={Boolean(view.selected)} aria-label="Select message" tabindex="0" onkeydown={checkKey}>{view.selected ? '✓' : ''}</span>{/if}
 		<div class="ap-msg-gutter">
-			{#if grouped}<time class="ap-msg-hovertime" datetime={t.iso} title={t.exact}>{t.compact}</time>
+			{#if grouped}{#if t.compact}<time class="ap-msg-hovertime" datetime={t.iso} title={t.exact}>{t.compact}</time>{/if}
 			{:else}
 				<!-- The sender's name and avatar open their profile (`on.openProfile`): the name is the keyboard's way in; the avatar is a second target for the pointer. -->
 				<button class="ap-msg-who" type="button" tabindex="-1" aria-hidden="true" data-user-id={view.sender.user_id}><Avatar name={view.sender.name} src={view.sender.avatar} hue={view.sender.hue} /></button>
@@ -411,20 +431,19 @@
 			{#if !grouped}
 				<header class="ap-msg-head">
 					<button class="ap-msg-sender ap-msg-who" type="button" data-user-id={view.sender.user_id} aria-haspopup="dialog" title="Show profile">{view.sender.name}</button>
-					{#if view.sender.handle}<span class="ap-msg-handle" data-testid={testids?.handle}>@{view.sender.handle}</span>{/if}
+					<!-- One block for both, which most senders have neither of; on one line, so it adds no text between them. -->
+					{#if view.sender.origin || view.sender.handle}{#if view.sender.origin}<span class="ap-msg-handle">({view.sender.origin})</span>{/if}{#if view.sender.handle}<span class="ap-msg-handle" data-testid={testids?.handle}>@{view.sender.handle}</span>{/if}{/if}
 					{#if view.sender.roles?.length}<RoleBadges roles={view.sender.roles} />{/if}
 					<span class="ap-msg-meta">{#if t.short}<time datetime={t.iso} title={t.exact}>{t.short}</time>{/if}</span>
 				</header>
 			{/if}
-			{#if view.deleted}<div class="ap-msg-tomb">Message deleted</div>
-			{:else if editor}{@render editor(view)}
+			{#if view.deleted}<div class="ap-msg-tomb">Message deleted{#if marked}{@render marks()}{/if}</div>
 			{:else}
 				<!-- An absent format is plain (§3.5); only an explicit `markdown` body is rendered as Markdown. -->
-				{#if view.body}<div class={['ap-msg-text', view.body.markdown ? 'ap-msg-markdown' : 'ap-msg-plain']} {@attach (view.body.code || view.body.tasks) && decorate}>{@html view.body.html}</div>{/if}
-				<!-- Who else saved its text (`ext:editors`): never while its live text is still coming, which no one else may save over. -->
+				<!-- The edited dot, or who else saved its text (`ext:editors`), at the end of its last line: never while its live text is still coming, which no one else may save over. Its words are CSS's, so copying the text leaves them out. -->
+				{#if view.body}<div class={['ap-msg-text', view.body.markdown ? 'ap-msg-markdown' : 'ap-msg-plain']} {@attach (view.body.code || view.body.tasks) && decorate}>{@html (view.edited || view.editedBy) && !view.writing && !view.waiting ? view.body.html + editedMark(view.editedBy, view.editedAt, testids?.edited) : view.body.html}{#if marked}{@render marks()}{/if}</div>{:else if marked}<div class="ap-msg-text">{@render marks()}</div>{/if}
 				{#if view.writing}<div class="ap-msg-writing" role="status" data-testid={testids?.writing}><TypingDots />Writing…</div>
-				{:else if view.waiting}<div class="ap-msg-writing" role="status" data-testid={testids?.waiting}>Waiting to stream…</div>
-				{:else if view.editedBy}<div class="ap-msg-edited" data-testid={testids?.editedBy}>edited by {view.editedBy}</div>{/if}
+				{:else if view.waiting}<div class="ap-msg-writing" role="status" data-testid={testids?.waiting}>Waiting to stream…</div>{/if}
 				{#if view.linkCards?.length}<div class="ap-msg-linkcards">{#each view.linkCards as card (card.href)}<LinkCard {card} data-testid={testids?.linkCard} />{/each}</div>{/if}
 				{#if view.embeds?.length}<MessageEmbeds embeds={view.embeds} {embed} onremove={(item) => on.removeEmbed?.(view, item)} />{/if}
 			{/if}

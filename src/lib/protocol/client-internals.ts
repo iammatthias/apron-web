@@ -1,7 +1,7 @@
 /** `ChatClient` internals: per-room state, tuning constants, and pure helpers. */
 import { roomName, titled, UNTITLED } from '../naming';
 import { punctuated, retryAfterLabel } from '../words';
-import { compareLogIds, createTimeline, type TimelineState } from './reducer';
+import { compareLogIds, createTimeline, type ReactionSummary, type TimelineState } from './reducer';
 import { reactionKey } from './custom-emoji';
 import { withoutBidiOverrides } from './plain-text';
 import {
@@ -58,6 +58,11 @@ export interface RoomState {
 	olderBefore?: string;
 	hasOlder?: boolean;
 	loadingOlder?: boolean;
+	/**
+	 * This device keeps the room's history from here (`keptBelow`), below its floor: older than the server keeps it,
+	 * which `loadOlder` goes on paging from the device (`olderSource`) past the floor. Undefined: nothing below.
+	 */
+	localFrom?: string;
 	loadGeneration: number;
 	loading: boolean;
 	/**
@@ -91,9 +96,9 @@ export type LiveRecord = { kind: 'message'; record: MessageRecord; embedded?: bo
 
 /**
  * How a kept session signed in (see `ChatClient.signedInWith`), or what was
- * added to it. `link` is an email or an external sign-in, by a link of no
- * proposal this browser made, on a server that offers both: either scheme
- * approves it (§4.11.3), so which one it was isn't known.
+ * added to it. `link` is a sign-in link of no proposal this browser made,
+ * recorded before links could only be email ones (§4.11.3): kept, and read
+ * as email.
  */
 export type SignInMethod = 'webauthn' | 'email' | 'external' | 'link' | 'token';
 
@@ -192,8 +197,20 @@ export class RequestTimeout extends Error {
 		this.name = 'RequestTimeout';
 	}
 }
+/**
+ * A request the connection went without answering: never sent (`sent` false), or sent and its answer lost, so whether
+ * it was done is unknown. Either may go again as the same request (§1.2) once connected.
+ */
+export class ConnectionLost extends Error {
+	constructor(message: string, readonly sent: boolean) {
+		super(message);
+		this.name = 'ConnectionLost';
+	}
+}
 /** The protocol version this client speaks (PROTOCOL.md front matter): a server whose `apron` differs gets a warning, never a refusal (§3.1). */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
+/** The oldest protocol version this client still speaks in full: version 10, whose push it falls back to (§4.9). */
+export const OLDEST_PROTOCOL_VERSION = 10;
 /** This implementation and its version, sent as `agent` with `auth` (§3.2), for the server's debugging. */
 export const AGENT = 'apron-web/0.4';
 /** The `unsupported` error code (§1.1): a method or an optional parameter the server does not implement. */
@@ -238,15 +255,15 @@ export const MAX_UNANSWERED_PINGS = 1;
  */
 export const PROBE_MS = 5_000;
 /**
- * How long a probe waits instead while a probe replaced a socket within
- * `PROBE_PATIENT_FOR_MS`: a slow network (a laptop's Wi-Fi coming back) can
- * outlast `PROBE_MS` on a socket that was alive, and replacing healthy sockets
- * one after another would cost more than it saves.
+ * How long a probe, or a socket opening, waits instead while a socket outlasted its wait within
+ * `PROBE_PATIENT_FOR_MS`: a slow network (a laptop's Wi-Fi coming back) can outlast `PROBE_MS` on a socket that
+ * was alive, and replacing healthy sockets one after another would cost more than it saves. The standby then opens
+ * only once the usual wait (`PROBE_MS`, `OPENING_MS`) is over, rather than after `STANDBY_AFTER_MS`.
  */
 export const PROBE_PATIENT_MS = 30_000;
 /**
- * How long after a socket was last replaced for staying quiet (a probe unanswered, or an opening that ran out) the
- * next probe or opening waits `PROBE_PATIENT_MS`; then `PROBE_MS` or `OPENING_MS` again.
+ * How long after a socket last outlasted its wait (a probe unanswered, or an opening that ran out) the next probe or
+ * opening waits `PROBE_PATIENT_MS`; then `PROBE_MS` or `OPENING_MS` again.
  */
 export const PROBE_PATIENT_FOR_MS = 180_000;
 /**
@@ -257,18 +274,30 @@ export const PROBE_PATIENT_FOR_MS = 180_000;
  */
 export const OPENING_MS = 10_000;
 /**
- * How long the page must have been hidden for the probe on its return to open a standby socket beside the one it
- * checks: away this long, a socket has often died without a close (a phone's app suspended, its network changed),
- * and the standby's handshake then runs during the probe instead of after it. A network that comes back always
- * opens one.
- */
-export const STANDBY_AFTER_HIDDEN_MS = 60_000;
-/**
- * How long such a probe waits for its answer before it opens the standby: a socket that is alive answers well within
- * it, and opens none. Nor does a probe within `PROBE_PATIENT_FOR_MS` of a socket replaced for staying quiet: a flaky
- * network gets one socket at a time.
+ * How long the client waits to hear from a socket (a probe's answer, or the greeting of one opening) before it opens
+ * a standby beside it: a socket that is alive answers, and a handshake on a working network is done, well within it,
+ * and opens none. One that died without a close (a phone's app suspended, its network changed), or whose handshake
+ * went nowhere, is then replaced by a connection whose handshake ran meanwhile, not after the wait. Each standby
+ * costs the server a connection, so no sooner than this.
  */
 export const STANDBY_AFTER_MS = 2_000;
+/**
+ * How many ping intervals (`server.ping`) a socket may go without a frame before a check finds it overdue: its pongs
+ * stopped coming, so the client wasn't pinging (a page frozen in the background) or nothing got through. A server may
+ * close a connection that stopped pinging (§1), and an overdue socket is gone: a check of one races it at once, not
+ * after `STANDBY_AFTER_MS`. Past where servers close them, not before: server.apron.chat pings every 45 s and closes
+ * a connection silent for 150 s, inside four intervals (180 s). At two (90 s), a phone back after 90 to 150 s found
+ * its socket alive, and opened a standby for nothing each time; a socket that died sooner is found within the usual
+ * 2 s anyway.
+ */
+export const OVERDUE_PINGS = 4;
+/**
+ * How long after the page came back (its start, being shown again, the network's return) a socket that starts
+ * opening gets a standby: the attempts of a return, the first of which often goes out before the network is ready.
+ * A probe, which only follows a return, always does. Past it, a slow handshake is the server's doing (a restart
+ * brings every client back at once), and gets none.
+ */
+export const STANDBY_OPENING_FOR_MS = 30_000;
 /**
  * How often one room's read cursor goes to the server at most (`markRead`):
  * reading down a busy room sends a frame every ten seconds, not one a message.
@@ -505,6 +534,30 @@ export function sameEmojiSet(left: readonly string[], right: readonly string[]):
 	return a.size === b.size && [...a].every((emoji) => b.has(emoji));
 }
 
+/**
+ * A message's reactions as they will be once your set is `emojis`: what you asked for shows at once, before the
+ * server's broadcast confirms it. Each summary you join or leave counts you in or out; one only you were in goes; one
+ * only you join is added, after the rest. Entries that differ only in U+FE0F are one (§4.7).
+ */
+export function withOwnReactions(summaries: readonly ReactionSummary[] | undefined, you: Identity, emojis: readonly string[]): ReactionSummary[] {
+	const wanted = new Map(emojis.map((emoji) => [reactionKey(emoji), emoji]));
+	const shown: ReactionSummary[] = [];
+	for (const summary of summaries ?? []) {
+		const key = reactionKey(summary.emoji);
+		const want = wanted.delete(key);
+		if (want === summary.mine) shown.push(summary);
+		else if (want) {
+			const at = [...summary.user_ids, you.user_id].sort().indexOf(you.user_id);
+			shown.push({ ...summary, count: summary.count + 1, mine: true, user_ids: summary.user_ids.toSpliced(at, 0, you.user_id), users: summary.users.toSpliced(at, 0, you) });
+		} else if (summary.count > 1) {
+			const at = summary.user_ids.indexOf(you.user_id);
+			shown.push({ ...summary, count: summary.count - 1, mine: false, user_ids: at < 0 ? summary.user_ids : summary.user_ids.toSpliced(at, 1), users: at < 0 ? summary.users : summary.users.toSpliced(at, 1) });
+		}
+	}
+	for (const emoji of wanted.values()) shown.push({ emoji, count: 1, mine: true, user_ids: [you.user_id], users: [you] });
+	return shown;
+}
+
 export function isEmbedded(live: LiveRecord): boolean {
 	return live.kind === 'message' && live.embedded === true;
 }
@@ -708,4 +761,15 @@ export function loadKeptSessionUser(serverUrl: string): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * A `ws:` server off this device: the connect screen warns of it while choosing the server, and it is what a socket
+ * the browser won't open says (`refusedUnencrypted`).
+ */
+export const UNENCRYPTED_WARNING = 'Warning: "ws://" scheme is not encrypted. Make sure the network route to this server is safe by other means.';
+
+/** The browser refused to make a socket before trying: unencrypted `ws:` from an `https:` page (mixed content), to a host it won't exempt. */
+export function refusedUnencrypted(cause: unknown): boolean {
+	return cause instanceof Error && cause.name === 'SecurityError';
 }

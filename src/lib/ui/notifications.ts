@@ -1,6 +1,7 @@
 import { embedsLabel } from '$lib/protocol/embeds';
 import { compareLogIds } from '$lib/protocol/reducer';
 import { withoutBidiOverrides } from '$lib/protocol/plain-text';
+import { maskSpoilers } from '$lib/protocol/spoiler';
 import { isJsonObject } from '$lib/protocol/types';
 import { loadShownMarks, markShown } from './push-store';
 import type { RoomTitle } from './push-titles';
@@ -14,10 +15,10 @@ export function notificationPermission(): NotificationPermissionState {
 }
 
 /**
- * Whether a mention that just arrived offers to turn notifications on (the
- * first-mention offer, `NotifyPrompt`): only until they are turned on or off
- * on this device, or the offer is answered, and not while they are on,
- * blocked or unsupported, or paused or on do not disturb.
+ * Whether a mention or a reply to you that just arrived offers to turn
+ * notifications on (`NotifyPrompt`): only until they are turned on or off on
+ * this device, or the offer is answered, and not while they are on, blocked
+ * or unsupported, or paused or on do not disturb.
  */
 export function offersNotifications(state: { chosen: boolean; active: boolean; permission: NotificationPermissionState; silenced: boolean }): boolean {
 	return !state.chosen && !state.active && !state.silenced && (state.permission === 'default' || state.permission === 'granted');
@@ -249,25 +250,26 @@ export const PUSH_MESSAGE_PARAM = 'push_message';
 export interface PushPayload {
 	pushId?: string;
 	unread?: number;
+	/** Undefined for a push this client can't show: without a `message`, or with one it can't read. */
 	notification?: { title: string; options: ShowNotificationOptions };
-	/** It has a `message` that isn't one this client can show. */
-	unreadable?: true;
 }
 
 /**
- * Reads a push payload (§4.9): an object with `push_id`, `unread` and
- * `message`, ignoring other fields. Without `message` (a badge push) there
- * is no notification. Undefined for anything but an object. `titles`: the
- * room titles kept for each account (`loadRoomTitles`), to name the room as
- * the page would.
+ * Reads a push payload (§4.9.3): an object with `push_id`, `unread` and
+ * `message`, ignoring other fields. A push without a `message` (one that only
+ * the trigger `unread` selects, §4.9.2), or with one this client can't show,
+ * has no `notification`. Its `read` is ignored: only an `unread` registration
+ * gets one, which a browser never makes, and closing notifications for it
+ * would still leave one to show (`planPush`). Undefined for anything but an
+ * object. `titles`: the room titles kept for each account (`loadRoomTitles`),
+ * to name the room as the page would.
  */
 export function readPush(payload: unknown, titles?: ReadonlyMap<string, ReadonlyMap<string, RoomTitle>>): PushPayload | undefined {
 	if (!isJsonObject(payload)) return undefined;
 	const pushId = typeof payload.push_id === 'string' && payload.push_id ? payload.push_id : undefined;
 	const unread = typeof payload.unread === 'number' && Number.isInteger(payload.unread) && payload.unread >= 0 ? payload.unread : undefined;
-	const notification = Object.hasOwn(payload, 'message') ? pushNotification(payload.message, pushId, pushId ? titles?.get(pushId) : undefined) : undefined;
-	const unreadable = Object.hasOwn(payload, 'message') && !notification;
-	return { ...(pushId ? { pushId } : {}), ...(unread !== undefined ? { unread } : {}), ...(notification ? { notification } : {}), ...(unreadable ? { unreadable: true as const } : {}) };
+	const notification = pushNotification(payload.message, pushId, pushId ? titles?.get(pushId) : undefined);
+	return { ...(pushId ? { pushId } : {}), ...(unread !== undefined ? { unread } : {}), ...(notification ? { notification } : {}) };
 }
 
 /**
@@ -308,23 +310,22 @@ function again(notification: VisibleNotification): { title: string; options: Sho
  * dismissed doesn't notify again, and one older than the room's newest never
  * shows: with nothing showing, `QUIET_PUSH` stands in.
  *
- * Every push but a badge push (no `message`, never shown, §4.9) shows
- * something, as browsers require: what is showing, shown again as it is
- * (the room's newest, else any), else the message quietly, else `QUIET_PUSH`.
+ * Every push shows something, as browsers require: what is showing, shown
+ * again as it is (the room's newest, else any), else the message quietly,
+ * else `QUIET_PUSH`.
  */
 export function planPush(push: PushPayload | undefined, visible: readonly VisibleNotification[], known: { enabled?: readonly string[] | 'unreadable'; marks?: Record<string, string> } = {}): PushPlan {
 	const enabled = known.enabled;
 	// Fail closed: whose a push is can't be told without the list.
-	if (push?.pushId !== undefined && enabled === 'unreadable') return push.notification || push.unreadable ? { show: QUIET_PUSH } : {};
+	if (push?.pushId !== undefined && enabled === 'unreadable') return { show: QUIET_PUSH };
 	const dropped = push?.pushId !== undefined && Array.isArray(enabled) && !enabled.includes(push.pushId);
 	const plan: PushPlan = !dropped && push?.unread !== undefined ? { badge: push.unread } : {};
 	const quietly = (preferred?: VisibleNotification) => {
 		const showing = preferred ?? visible[0];
 		return showing ? again(showing) : QUIET_PUSH;
 	};
-	if (!push || dropped || push.unreadable) return { ...plan, show: quietly() };
-	const notification = push.notification;
-	if (!notification) return plan;
+	const notification = push?.notification;
+	if (!push || dropped || !notification) return { ...plan, show: quietly() };
 	const place = placeOf(notification.options.data);
 	if (!place) return { ...plan, show: notification };
 	const newest = newestNotified(visible, place.group, known.marks?.[place.group]);
@@ -365,7 +366,9 @@ export function pushNotification(message: unknown, pushId: string | undefined, t
 	// Each as shown (§3.5.2): a name, or a `user_id` or `room_id` standing in for one, can't reorder the title.
 	const shown = (value: unknown) => (typeof value === 'string' ? withoutBidiOverrides(value) : undefined);
 	const sender = [shown(from.name), shown(from.user_id)].find((value): value is string => value !== undefined && value.trim() !== '') ?? 'Someone';
-	const text = isJsonObject(message.body) && typeof message.body.text === 'string' ? message.body.text : undefined;
+	const written = isJsonObject(message.body) && typeof message.body.text === 'string' ? message.body.text : undefined;
+	// Its spoilers hidden, without the Markdown renderer, which the service worker doesn't load.
+	const text = written !== undefined && isJsonObject(message.body) && message.body.format === 'markdown' ? maskSpoilers(written) : written;
 	const body = notificationBody(text) || embedsLabel(isJsonObject(message.body) ? message.body.embeds : undefined) || 'New message';
 	const target: PushTarget = { push: true, roomId, pushId, messageId, group: notificationGroup(pushId, roomId) };
 	const room = titles?.get(roomId);

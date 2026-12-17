@@ -1,6 +1,7 @@
 import { serverAddress, type ServerLook } from '$lib/protocol/client-views';
 import { compareLogIds } from '$lib/protocol/reducer';
-import { isJsonObject, isLogId, type JsonObject } from '$lib/protocol/types';
+import { isJsonObject, isLogId, type Embed, type JsonObject } from '$lib/protocol/types';
+import type { EmbedEdits } from '$lib/protocol/client-types';
 import { base64url } from '$lib/protocol/webauthn';
 import type { AppearancePreferences, ThemeVars } from './appearance.svelte';
 
@@ -41,15 +42,45 @@ const KEY = {
 	readPositions: 'apron.readPositions',
 	/** How long history is kept on this device (`$lib/history/retention`). */
 	historyRetention: 'apron.historyRetention',
+	/** How large the document viewer draws a page (`DocViewer`'s Smaller and Larger text), on this device. */
+	docZoom: 'apron.docZoom',
+	/** Whether the document viewer wraps a plain text file's long lines (`DocViewer`'s Wrap lines), on this device: `'on'`, else off. */
+	docWrap: 'apron.docWrap',
 	/** Where images and other media load from (`$lib/ui/media-settings`): `{policy, origins, blocked}`. */
 	media: 'apron.media',
 	/** Read Receipts (`ext.settings.read_receipts`) turned off on this device: `'off'`, else absent. */
 	readReceipts: 'apron.readReceipts',
+	/** Whether animated images play by themselves (`$lib/ui/animation-settings`): `'always'` or `'never'`, else absent to match the system. */
+	animations: 'apron.animations',
 	/**
 	 * How each server was last signed in to on this device (a scheme, §3.2: `guest`, `webauthn`, `email`, `external`,
 	 * `token`), by its address: chosen first on its connect screen next time. Kept through signing out.
 	 */
 	lastSignIn: 'apron.lastSignIn',
+	/**
+	 * The account (`user_id`) a session last signed in as on each server on this device, by its address: told to the
+	 * server's passkey page as `login_hint` (a hint, not in the protocol: `AuthorizationHints`), so it can ask for that
+	 * account's passkey first. Kept through signing out, and forgotten with the account's history
+	 * (`HistoryKeeper.forget`); never written while local history isn't kept (Retention: Don't keep).
+	 */
+	lastAccount: 'apron.lastAccount',
+	/** `'1'` while files of queued messages may be kept on this device (`$lib/ui/queued-files`): what to look through for those no queue names. */
+	queuedFiles: 'apron.queuedFiles',
+	/** The terminal embeds closed on this device (`closedTerminals`), by `terminalKey`, closed longest ago first. Deleted with the history of the accounts they were closed by. */
+	closedTerminals: 'apron.closedTerminals',
+	/**
+	 * Unsent drafts (`DraftKeeper`), one item each, this prefix and then the page's key for its room or thread: its
+	 * text, the message it replies to, the link previews removed from it, whose it is (`notifyAccount`) and when it
+	 * was written. One item each, so that writing one costs that one, however many are kept. Deleted with their
+	 * account's history.
+	 */
+	draftPrefix: 'apron.draft:',
+	/**
+	 * The commands each server listed (`ext:command_list`) for an account, by `notifyAccount` of the server and its
+	 * `user_id`: `{commands?, listed?, asked}`, so the composer offers them at once on the next visit, and a page asks on
+	 * connecting only without them. A guest's aren't kept: its `user_id` lasts one connection.
+	 */
+	commandLists: 'apron.commandLists',
 	/** The emoji you reacted with last, latest first (`rememberReaction`): the toolbar's quick reactions. */
 	recentReactions: 'apron.recentReactions',
 	/** app.html reads this one too, to apply the theme before the app loads. */
@@ -72,10 +103,12 @@ const ADDED_ROOMS_MAX = 50;
 const THREAD_FOLDS_MAX = 200;
 /** The most descriptions kept put away; the ones put away longest ago show again first. */
 const HIDDEN_DESCRIPTIONS_MAX = 200;
-/** The most read positions kept; the ones moved longest ago go first. */
-const READ_POSITIONS_MAX = 500;
+/** The most entries kept per message, room or thread you read: read positions, closed terminals. The oldest go first. */
+const READ_ITEMS_MAX = 500;
 /** The most servers whose last sign-in is kept; the ones signed in to longest ago go first. */
 const LAST_SIGN_IN_MAX = 50;
+/** The most drafts kept; the ones written longest ago go first. */
+const DRAFTS_MAX = 200;
 
 function read(key: string): string | null {
 	try {
@@ -100,6 +133,25 @@ function write(key: string, value: string): void {
 	} catch {
 		// Private mode or a full quota: the page still works for this visit.
 	}
+}
+
+/** How large the document viewer draws a page, as it was last set here (1 is 100%); unset, its own default. */
+export function loadDocZoom(): number | undefined {
+	const zoom = Number(read(KEY.docZoom) ?? NaN);
+	return zoom >= 0.5 && zoom <= 4 ? zoom : undefined;
+}
+
+export function saveDocZoom(zoom: number): void {
+	write(KEY.docZoom, String(zoom));
+}
+
+/** Whether the document viewer wraps a plain text file's long lines, as last set here; unset, it doesn't. */
+export function loadDocWrap(): boolean {
+	return read(KEY.docWrap) === 'on';
+}
+
+export function saveDocWrap(wrap: boolean): void {
+	write(KEY.docWrap, wrap ? 'on' : 'off');
 }
 
 export function loadServerUrl(): string | undefined {
@@ -150,6 +202,48 @@ export function saveLastSignIn(url: string, scheme: string): void {
 	if (!address) return;
 	const { [address]: _, ...rest } = lastSignIns();
 	write(KEY.lastSignIn, JSON.stringify(Object.fromEntries([...Object.entries(rest), [address, scheme]].slice(-LAST_SIGN_IN_MAX))));
+}
+
+/** The accounts servers were last signed in to as, by address, oldest first. */
+function lastAccounts(): Record<string, string> {
+	try {
+		const parsed: unknown = JSON.parse(read(KEY.lastAccount) ?? '{}');
+		if (!isJsonObject(parsed)) return {};
+		return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== ''));
+	} catch {
+		return {};
+	}
+}
+
+/** The account (`user_id`) the server at `url` was last signed in to as on this device, if one was. */
+export function loadLastAccount(url: string): string | undefined {
+	const address = addressOf(url);
+	return address ? lastAccounts()[address] : undefined;
+}
+
+/** Remembers `userId` as the account the server at `url` was last signed in to as, as the newest of those kept. */
+export function saveLastAccount(url: string, userId: string): void {
+	const address = addressOf(url);
+	if (!address || !userId) return;
+	const kept = lastAccounts();
+	const entries = Object.entries(kept);
+	// Already the newest: nothing to write.
+	if (entries.at(-1)?.[0] === address && kept[address] === userId) return;
+	const { [address]: _, ...rest } = kept;
+	write(KEY.lastAccount, JSON.stringify(Object.fromEntries([...Object.entries(rest), [address, userId]].slice(-LAST_SIGN_IN_MAX))));
+}
+
+/**
+ * Forgets the accounts remembered as last signed in (`loadLastAccount`): `userId`'s on `server`, any account's on
+ * `server`, or, with neither, every one.
+ */
+export function forgetLastAccount(server?: string, userId?: string): void {
+	const address = server === undefined ? undefined : addressOf(server);
+	if (server !== undefined && !address) return;
+	const kept = lastAccounts();
+	const left = Object.entries(kept).filter(([at, id]) => !((address === undefined || at === address) && (userId === undefined || id === userId)));
+	if (left.length === Object.keys(kept).length) return;
+	write(KEY.lastAccount, JSON.stringify(Object.fromEntries(left)));
 }
 
 /**
@@ -342,7 +436,11 @@ function savedDescriptions(hidden: Record<string, string>): Record<string, strin
 	return persisting ? loadHiddenDescriptions() : hidden;
 }
 
-/** Puts a room's or thread's description away, until it's edited: returns the descriptions put away, this one newest. */
+/**
+ * Puts a room's or thread's first lines away, as it now reads (its fingerprint): from then on its header's Description
+ * shows it whole. An edit leaves it put away, and marks Description (`descriptionUpdated`). Read whole, put away again, or
+ * acknowledged after your own edit, it records the text anew. Returns the descriptions put away, this one newest.
+ */
 export function hideDescription(hidden: Record<string, string>, key: string, description: string): Record<string, string> {
 	const others = Object.entries(savedDescriptions(hidden)).filter(([entry]) => entry !== key);
 	const next = Object.fromEntries([...others, [key, descriptionFingerprint(description)]].slice(-HIDDEN_DESCRIPTIONS_MAX));
@@ -350,20 +448,59 @@ export function hideDescription(hidden: Record<string, string>, key: string, des
 	return next;
 }
 
-/** Brings a room's or thread's description back: returns the descriptions still put away. */
+/** Brings a room's or thread's first lines back under its header, folded from the whole. Returns the ones still put away. */
 export function showDescription(hidden: Record<string, string>, key: string): Record<string, string> {
 	const next = Object.fromEntries(Object.entries(savedDescriptions(hidden)).filter(([entry]) => entry !== key));
 	write(KEY.hiddenDescriptions, JSON.stringify(next));
 	return next;
 }
 
-/** Whether a description was put away as it now reads: an edit brings it back. */
-export function descriptionHidden(hidden: Record<string, string>, key: string, description: string): boolean {
-	return hidden[key] === descriptionFingerprint(description);
+/** The storage key of the closed terminal embeds: other tabs follow its `storage` events. */
+export const CLOSED_TERMINALS_KEY = KEY.closedTerminals;
+
+/** The terminal embeds closed on this device, by `terminalKey`, closed longest ago first. */
+export function loadClosedTerminals(): string[] {
+	try {
+		const parsed: unknown = JSON.parse(read(KEY.closedTerminals) ?? '[]');
+		return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Closes a terminal embed, or shows it again (`closed` false), in `keys`: as saved, which another tab may have changed
+ * since this one loaded them, unless nothing is saved for the next visit. Returns the ones closed now.
+ */
+export function saveTerminalClosed(keys: readonly string[], key: string, closed: boolean): string[] {
+	const others = (persisting ? loadClosedTerminals() : keys).filter((entry) => entry !== key);
+	const next = closed ? [...others, key].slice(-READ_ITEMS_MAX) : others;
+	write(KEY.closedTerminals, JSON.stringify(next));
+	return next;
+}
+
+/** Shows again every closed terminal embed whose key starts with `prefix` (all, with `''`): returns the ones still closed. */
+export function forgetClosedTerminals(keys: readonly string[], prefix: string): string[] {
+	const saved = persisting ? loadClosedTerminals() : keys;
+	const next = saved.filter((entry) => !entry.startsWith(prefix));
+	if (next.length === saved.length) return next;
+	if (next.length) write(KEY.closedTerminals, JSON.stringify(next));
+	else remove(KEY.closedTerminals);
+	return next;
+}
+
+/** Whether a room's or thread's description is put away, whatever it reads now. */
+export function descriptionHidden(hidden: Record<string, string>, key: string): boolean {
+	return Object.hasOwn(hidden, key);
+}
+
+/** Whether a description put away has been edited since: it no longer reads as it did when put away. */
+export function descriptionUpdated(hidden: Record<string, string>, key: string, description: string): boolean {
+	return descriptionHidden(hidden, key) && hidden[key] !== descriptionFingerprint(description);
 }
 
 /** A short hash of a description (FNV-1a), enough to tell an edit, without keeping the text itself. */
-function descriptionFingerprint(description: string): string {
+export function descriptionFingerprint(description: string): string {
 	let hash = 0x811c9dc5;
 	for (let i = 0; i < description.length; i++) hash = Math.imul(hash ^ description.charCodeAt(i), 0x01000193);
 	return (hash >>> 0).toString(36);
@@ -394,7 +531,7 @@ export function advanceReadPositions(positions: Record<string, string>): Record<
 	const moved = Object.entries(positions).filter(([key, id]) => kept[key] === undefined || compareLogIds(id, kept[key]) > 0);
 	if (!moved.length) return kept;
 	const keys = new Set(moved.map(([key]) => key));
-	const next = Object.fromEntries([...Object.entries(kept).filter(([key]) => !keys.has(key)), ...moved].slice(-READ_POSITIONS_MAX));
+	const next = Object.fromEntries([...Object.entries(kept).filter(([key]) => !keys.has(key)), ...moved].slice(-READ_ITEMS_MAX));
 	write(KEY.readPositions, JSON.stringify(next));
 	return next;
 }
@@ -403,7 +540,7 @@ export function loadNotificationsEnabled(): boolean {
 	return read(KEY.notificationsEnabled) === 'true';
 }
 
-/** Whether notifications were ever turned on or off on this device (or the first-mention offer answered): whether to offer them. */
+/** Whether notifications were ever turned on or off on this device (or the offer at a first mention or reply answered): whether to offer them. */
 export function notificationsChosen(): boolean {
 	return read(KEY.notificationsEnabled) !== null;
 }
@@ -611,6 +748,18 @@ export function saveMediaSettings(value: { policy: string; origins: readonly str
 	write(KEY.media, JSON.stringify(value));
 }
 
+export const ANIMATIONS_KEY = KEY.animations;
+
+/** Whether animated images play by themselves on this device, as saved: `'always'`, `'never'`, else undefined (as the system says). */
+export function loadAnimations(): string | undefined {
+	return read(KEY.animations) ?? undefined;
+}
+
+export function saveAnimations(mode: string | undefined): void {
+	if (mode) write(KEY.animations, mode);
+	else remove(KEY.animations);
+}
+
 export const READ_RECEIPTS_KEY = KEY.readReceipts;
 
 /** Whether Read Receipts are on on this device: on unless turned off. */
@@ -620,4 +769,264 @@ export function loadReadReceipts(): boolean {
 
 export function saveReadReceipts(on: boolean): void {
 	write(KEY.readReceipts, on ? 'on' : 'off');
+}
+
+/**
+ * An unsent draft kept for the next visit: its text, the message it replies to, and the link previews removed from it.
+ * A room's or thread's edit (`RoomEdit`) is one too: its description as `text`, its `title`, and `base`, the fingerprint
+ * (`descriptionFingerprint`) of the title and description it started from.
+ */
+export type SavedDraft = { text: string; reply?: string; dismissed?: string[]; title?: string; base?: string; queued?: QueuedAction[] };
+
+/**
+ * What a queued action is about, as it read when it was queued: the queue shows it so, even with the message out of
+ * sight. `who` is its author's name.
+ */
+export type QueuedAbout = { text: string; who?: string };
+
+/**
+ * An action you took (a message, a reaction, an edit or a delete), waiting to go, connected or not, in
+ * its room's draft (`PaneDrafts`), in the order taken (`send-queue.ts` merges what replaces what). `id` is the request's
+ * own (§1.2), kept so that one sent once already, whose answer the connection took with it, goes again as the same
+ * request and the server doesn't do it twice. `failed`: refused, or tried until it gave up (then still `sent`), it
+ * waits for you (Retry, Edit, Discard).
+ */
+export type QueuedAction = QueuedMessage | QueuedReactions | QueuedEdit | QueuedDelete;
+type QueuedBase = { id: string; at: number; failed?: string };
+
+/** A message. `editors`: it shares its text with whom it mentions. */
+export type QueuedMessage = QueuedBase & {
+	kind: 'message'; text: string; reply?: string; mentions?: string[]; dismissed?: string[]; editors?: boolean;
+	/**
+	 * It went once as request `id`, with these link previews: it goes again exactly so, as the same request. `since`: the
+	 * room's newest message as it first went, so its own copy, newer, shows once if it arrives before the answer.
+	 */
+	sent?: { embeds: Embed[]; since?: string };
+	/** Its attached files, kept on this device (`queued-files.ts`) until written; and where writing them has got to. */
+	files?: QueuedFile[];
+	posted?: QueuedPosting;
+};
+/**
+ * A queued message's file, as it was made ready to send (`prepareUpload`), kept under `key` on this device: its
+ * `title` is the upload embed's (§4.8.4), and with an image, its size.
+ */
+export type QueuedFile = { key: string; title: string; type: string; size: number; width?: number; height?: number };
+/**
+ * A message with files, posted: as `message`, by request `request`, at `at`, its files' upload embeds `embeds`, in
+ * order. One not yet written is attached again (`reattachUploads`) when its write can't be had any more, at most
+ * `REATTACH_TRIES` times (`reattached`).
+ */
+/**
+ * Where a message with files got to: posted as `message`, by request `request`, each file's embed in order (empty for
+ * one the server didn't list), when, how often attached again, and whether a write from the request's answer was tried
+ * (`wrote`): once one was, its write is spent, and the request's answer again isn't to be trusted for another.
+ */
+export type QueuedPosting = { message: string; request: string; embeds: string[]; at: number; reattached?: number; wrote?: true };
+/**
+ * Your whole set of reactions on `target` (§4.7), as it'll be: `was`, as it was when first queued, for the change.
+ * `join`: made in a room read without joining, which it joins before it goes.
+ */
+export type QueuedReactions = QueuedBase & { kind: 'reactions'; target: string; emojis: string[]; was: string[]; about: QueuedAbout; join?: true; sent?: true };
+/**
+ * An edit of `target`'s text, with its mentions and its embeds' changes, as the editor saved it: with files attached,
+ * those as a message's (`files`, `posted`), each added as an upload embed as it's saved.
+ */
+export type QueuedEdit = QueuedBase & {
+	kind: 'edit'; target: string; text: string; mentions?: string[]; edits?: EmbedEdits; about: QueuedAbout; sent?: true;
+	files?: QueuedFile[];
+	posted?: QueuedPosting;
+};
+/** The files a queued action attaches, kept on this device until written. */
+export function queuedFilesOf(action: QueuedAction): readonly QueuedFile[] {
+	return (action.kind === 'message' || action.kind === 'edit') && action.files ? action.files : [];
+}
+/** `target` deleted. */
+export type QueuedDelete = QueuedBase & { kind: 'delete'; target: string; about: QueuedAbout; sent?: true };
+
+/** A kept message's or edit's files and where writing them got to, if any read as such. */
+function queuedFiles(value: JsonObject): Pick<QueuedMessage, 'files' | 'posted'> {
+	if (!Array.isArray(value.files)) return {};
+	const files = value.files.flatMap((file): QueuedFile[] => {
+		if (!isJsonObject(file) || typeof file.key !== 'string' || typeof file.title !== 'string' || typeof file.type !== 'string' || typeof file.size !== 'number') return [];
+		const size = typeof file.width === 'number' && typeof file.height === 'number' ? { width: file.width, height: file.height } : {};
+		return [{ key: file.key, title: file.title, type: file.type, size: file.size, ...size }];
+	});
+	// One of its files unreadable: rather than go without it, it reads as not a message with files (`queuedAction`).
+	if (files.length !== value.files.length || !files.length) return { files: [] };
+	const posted = value.posted;
+	if (!isJsonObject(posted) || typeof posted.message !== 'string' || typeof posted.request !== 'string' || typeof posted.at !== 'number' || !Array.isArray(posted.embeds) || !posted.embeds.every((each) => typeof each === 'string')) return { files };
+	return {
+		files,
+		posted: { message: posted.message, request: posted.request, embeds: posted.embeds as string[], at: posted.at, ...(typeof posted.reattached === 'number' ? { reattached: posted.reattached } : {}), ...(posted.wrote === true ? { wrote: true as const } : {}) }
+	};
+}
+
+/** What was kept of a queued action, if it reads as one. */
+function queuedAction(value: unknown): QueuedAction | undefined {
+	if (!isJsonObject(value) || typeof value.id !== 'string' || typeof value.at !== 'number') return undefined;
+	const strings = (list: unknown) => (Array.isArray(list) ? list.filter((each): each is string => typeof each === 'string') : []);
+	const base = { id: value.id, at: value.at, ...(typeof value.failed === 'string' ? { failed: value.failed } : {}) };
+	const about = isJsonObject(value.about) && typeof value.about.text === 'string' ? { text: value.about.text, ...(typeof value.about.who === 'string' ? { who: value.about.who } : {}) } : undefined;
+	const target = typeof value.target === 'string' ? value.target : undefined;
+	const sent = value.sent === true ? { sent: true as const } : {};
+	switch (value.kind) {
+		case 'message': {
+			if (typeof value.text !== 'string') return undefined;
+			const mentions = strings(value.mentions);
+			const dismissed = strings(value.dismissed);
+			return {
+				...base, kind: 'message', text: value.text, ...(typeof value.reply === 'string' ? { reply: value.reply } : {}),
+				...(mentions.length ? { mentions } : {}), ...(dismissed.length ? { dismissed } : {}), ...(value.editors === true ? { editors: true } : {}),
+				...(isJsonObject(value.sent) && Array.isArray(value.sent.embeds)
+					? { sent: { embeds: value.sent.embeds.filter(isJsonObject) as Embed[], ...(typeof value.sent.since === 'string' ? { since: value.sent.since } : {}) } }
+					: {}),
+				...queuedFiles(value)
+			};
+		}
+		case 'reactions':
+			return target && about ? { ...base, kind: 'reactions', target, emojis: strings(value.emojis), was: strings(value.was), about, ...(value.join === true ? { join: true } : {}), ...sent } : undefined;
+		case 'edit': {
+			if (!target || !about || typeof value.text !== 'string') return undefined;
+			const mentions = Array.isArray(value.mentions) ? { mentions: strings(value.mentions) } : {};
+			const edits = isJsonObject(value.edits) ? { edits: value.edits as EmbedEdits } : {};
+			return { ...base, kind: 'edit', target, text: value.text, ...mentions, ...edits, about, ...sent, ...queuedFiles(value) };
+		}
+		case 'delete':
+			return target && about ? { ...base, kind: 'delete', target, about, ...sent } : undefined;
+	}
+	return undefined;
+}
+
+/** Message failed in place of the people an earlier version queued to add before it, which this one doesn't do. */
+export const UNADDED = 'The people it mentions weren’t added';
+
+/**
+ * What was kept of a queue. An earlier version queued the people a message mentions, to add, before it: this one adds
+ * them before queuing it, so such a message waits for you (Retry, Edit), rather than going without them.
+ */
+function queuedActions(list: unknown): QueuedAction[] {
+	const queued: QueuedAction[] = [];
+	let unadded = false;
+	for (const value of Array.isArray(list) ? list : []) {
+		if (isJsonObject(value) && value.kind === 'members') {
+			unadded = true;
+			continue;
+		}
+		const action = queuedAction(value);
+		if (!action) continue;
+		if (unadded && action.kind === 'message') {
+			unadded = false;
+			queued.push(action.failed === undefined && action.sent === undefined ? { ...action, failed: UNADDED } : action);
+		} else queued.push(action);
+	}
+	return queued;
+}
+
+/** The draft kept under `key` (the page's key for its room or thread), if any, and whose it is (`notifyAccount`). */
+export function loadDraft(key: string): { draft: SavedDraft; owner?: string } | undefined {
+	try {
+		const value: unknown = JSON.parse(read(KEY.draftPrefix + key) ?? 'null');
+		if (!isJsonObject(value) || typeof value.text !== 'string') return undefined;
+		const reply = typeof value.reply === 'string' ? value.reply : undefined;
+		const dismissed = Array.isArray(value.dismissed) ? value.dismissed.filter((url): url is string => typeof url === 'string') : [];
+		const draft = {
+			text: value.text, ...(reply ? { reply } : {}), ...(dismissed.length ? { dismissed } : {}),
+			...(typeof value.title === 'string' ? { title: value.title } : {}), ...(typeof value.base === 'string' ? { base: value.base } : {})
+		};
+		const queued = queuedActions(value.queued);
+		return { draft: { ...draft, ...(queued.length ? { queued } : {}) }, ...(typeof value.owner === 'string' ? { owner: value.owner } : {}) };
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Keeps `key`'s draft as `owner`'s, with when it was written: false when storage refused it (a full quota), else the
+ * keys of those it put out to make room. The first of a new key makes room for itself: past DRAFTS_MAX, the ones
+ * written longest ago go.
+ */
+export function saveDraft(key: string, draft: SavedDraft, owner: string): string[] | false {
+	const item = KEY.draftPrefix + key;
+	const added = read(item) === null;
+	if (persisting) {
+		try {
+			if (!globalThis.localStorage) return false;
+			globalThis.localStorage.setItem(item, JSON.stringify({ ...draft, owner, at: Date.now() }));
+		} catch {
+			return false;
+		}
+	}
+	if (!added) return [];
+	const keys = draftKeys();
+	if (keys.length <= DRAFTS_MAX) return [];
+	// When each was written, and whether it holds messages waiting to send, which never make room: they aren't a draft
+	// to come back to, but what you sent.
+	const at = (each: string): number | undefined => {
+		try {
+			const kept: unknown = JSON.parse(read(KEY.draftPrefix + each) ?? 'null');
+			if (isJsonObject(kept) && Array.isArray(kept.queued) && kept.queued.length) return undefined;
+			return isJsonObject(kept) && typeof kept.at === 'number' ? kept.at : 0;
+		} catch {
+			return 0;
+		}
+	};
+	const evictable = keys.map((each) => [each, at(each)] as const).filter((entry): entry is readonly [string, number] => entry[1] !== undefined);
+	const evicted = evictable.sort((a, b) => a[1] - b[1]).slice(0, keys.length - DRAFTS_MAX).map(([each]) => each);
+	for (const each of evicted) remove(KEY.draftPrefix + each);
+	return evicted;
+}
+
+/** Forgets the draft kept under `key`. */
+export function removeDraft(key: string): void {
+	remove(KEY.draftPrefix + key);
+}
+
+/** Whether files of queued messages may be kept on this device: once set, until a look through them finds none. */
+export function queuedFilesKept(): boolean {
+	return read(KEY.queuedFiles) === '1';
+}
+
+export function noteQueuedFilesKept(kept: boolean): void {
+	if (kept) write(KEY.queuedFiles, '1');
+	else remove(KEY.queuedFiles);
+}
+
+/** The files the messages and edits queued in every draft kept on this device name (`QueuedFile.key`). */
+export function keptQueuedFileKeys(): Set<string> {
+	const keys = new Set<string>();
+	for (const key of draftKeys()) {
+		for (const action of loadDraft(key)?.draft.queued ?? []) for (const file of queuedFilesOf(action)) keys.add(file.key);
+	}
+	return keys;
+}
+
+/** The keys of every draft kept on this device. */
+export function draftKeys(): string[] {
+	const keys: string[] = [];
+	try {
+		const storage = globalThis.localStorage;
+		for (let i = 0; i < (storage?.length ?? 0); i++) {
+			const item = storage.key(i);
+			if (item?.startsWith(KEY.draftPrefix)) keys.push(item.slice(KEY.draftPrefix.length));
+		}
+	} catch {
+		// No storage: nothing is kept.
+	}
+	return keys;
+}
+
+/**
+ * The command lists kept on this device (`ext:command_list`), by account (`notifyAccount`), as stored: read by
+ * `CommandList`, which loads on demand, the commands of each only as it needs them. Unreadable: null.
+ */
+export function loadCommandLists(): unknown {
+	try {
+		return JSON.parse(read(KEY.commandLists) ?? 'null');
+	} catch {
+		return null;
+	}
+}
+
+export function saveCommandLists(lists: Record<string, unknown>): void {
+	write(KEY.commandLists, JSON.stringify(lists));
 }

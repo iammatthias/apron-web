@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientSnapshot, OperationHandle, RoomSnapshot } from '$lib/protocol/client';
 import { roomSnapshot as room } from '$lib/test/builders';
-import { addRoomMembers, ArrivalWatch, directRoomWith, messageUser, NO_PRIVATE_ROOMS, othersIn, privateRoomLine, privateRooms, quietestFirst, reachesStart, startPrivateRoom } from './private-rooms';
+import { addRoomMembers, aloneIn, ArrivalWatch, directRoomWith, messageUser, NO_PRIVATE_ROOMS, othersIn, privateRoomLine, privateRooms, quietestFirst, recentFirst, startPrivateRoom } from './private-rooms';
 
 const members = (...ids: string[]) => ids.map((user_id) => ({ user_id }));
 const dm = (id: string, ...ids: string[]) => room(id, [], { private: true, namedForMembers: true, members: members('ada', ...ids) });
@@ -12,6 +12,15 @@ describe('private rooms', () => {
 		expect(privateRooms(rooms).map((entry) => entry.id)).toEqual(['p1', 'p2']);
 		expect(othersIn(rooms[0], 'ada')).toEqual([{ user_id: 'bob' }]);
 		expect(othersIn(undefined, 'ada')).toEqual([]);
+	});
+
+	it('knows you are the last one in a room only when its members say so', () => {
+		expect(aloneIn(room('t1', [], { members: members('ada') }), 'ada')).toBe(true);
+		expect(aloneIn(room('t1', [], { members: members('ada', 'bob') }), 'ada')).toBe(false);
+		// Unknown members, or a truncated listing with others beyond it, aren't alone.
+		expect(aloneIn(room('t1'), 'ada')).toBe(false);
+		expect(aloneIn(room('t1', [], { members: members('ada'), memberCount: 3 }), 'ada')).toBe(false);
+		expect(aloneIn(room('t1', [], { members: members('ada') }), undefined)).toBe(false);
 	});
 
 	it('finds the conversation you already have with someone: untitled, private, just the two of you', () => {
@@ -28,28 +37,24 @@ describe('private rooms', () => {
 		expect(directRoomWith(rooms, undefined, 'bob')).toBeUndefined();
 	});
 
-	it('says who can see a room, with the one other person’s status', () => {
-		expect(privateRoomLine(['Bob'], 'Online')).toBe('Online · only you and Bob can see this room');
-		expect(privateRoomLine(['Bob'])).toBe('Only you and Bob can see this room');
-		expect(privateRoomLine(['Bob', 'Carol'], 'Online')).toBe('Only members can see this room');
-		expect(privateRoomLine([])).toBe('Only you can see this room');
-	});
-
-	it('knows when history reaches back to the room’s start: all loaded, from at or before its first record', () => {
-		const record = { room_id: 'p1', log_id: '100' };
-		expect(reachesStart(room('p1', [], { historyLogId: '100', record }))).toBe(true);
-		expect(reachesStart(room('p1', [], { historyLogId: '90', firstRecordLogId: '100', record }))).toBe(true);
-		expect(reachesStart(room('p1', [], { historyLogId: null }))).toBe(true);
-		// Retention took the start, or it isn't all loaded yet, or nothing says where it starts.
-		expect(reachesStart(room('p1', [], { historyLogId: '150', record }))).toBe(false);
-		expect(reachesStart(room('p1', [], { historyLogId: '100', record, recovering: true }))).toBe(false);
-		expect(reachesStart(room('p1', [], { historyLogId: '100', record, loaded: false }))).toBe(false);
-		expect(reachesStart(room('p1', []))).toBe(false);
+	it('says who can see a room', () => {
+		expect(privateRoomLine(['Bob'])).toBe('Private room – only you and Bob can see this room');
+		expect(privateRoomLine(['Bob', 'Carol'])).toBe('Private room – only members can see this room');
+		expect(privateRoomLine([])).toBe('Private room – only you can see this room');
 	});
 
 	it('puts the quietest first', () => {
 		const rooms = [room('a', [], { latestLogId: '30' }), room('b', [], { latestLogId: '10' }), room('c')];
 		expect(quietestFirst(rooms).map((entry) => entry.id)).toEqual(['c', 'b', 'a']);
+	});
+
+	it('lists the most recently active first, counting joined threads, with quiet ones last in the order given', () => {
+		const rooms = [room('a', [], { latestLogId: '9' }), room('b'), room('c', [], { latestLogId: '10' }), room('d', [], { latestLogId: '2' }), room('e')];
+		// "10" is newer than "9": log IDs compare as numbers, not strings.
+		expect(recentFirst(rooms).map((entry) => entry.id)).toEqual(['c', 'a', 'd', 'b', 'e']);
+		// A reply in a joined thread of d is its newest activity; one in a thread you haven't joined isn't counted.
+		const threadsOf = new Map([['d', [room('t1', [], { parentRoomId: 'd', latestLogId: '12' })]], ['b', [room('t2', [], { parentRoomId: 'b', joined: false, latestLogId: '20' })]]]);
+		expect(recentFirst(rooms, threadsOf).map((entry) => entry.id)).toEqual(['d', 'c', 'a', 'b', 'e']);
 	});
 });
 

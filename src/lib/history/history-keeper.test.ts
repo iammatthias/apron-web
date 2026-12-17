@@ -7,8 +7,12 @@ import { readKept } from '$lib/test/kept-history';
 import { deleteHistory, historyName, listHistories, openHistory, writeHistory, type Databases } from './history-db';
 import { HistoryKeeper, mergeOf, plannedRoom, PRUNE_MS, RESTORE_WINDOW, restoredState, type HistoryClient } from './history-keeper';
 import type { RoomSync } from '$lib/protocol/client';
+import { decrement } from '$lib/protocol/client-internals';
 import type { RestoredState } from '$lib/protocol/client-types';
 import { loadView, saveView } from '$lib/ui/session-cache';
+import { closedTerminals, terminalKey } from '$lib/ui/terminal-closed.svelte';
+import { loadLastAccount, saveLastAccount } from '$lib/ui/storage';
+import { memoryStorage } from '$lib/test/storage';
 
 const URL = 'wss://chat.example/';
 /** The memory server's account. */
@@ -43,7 +47,8 @@ function saved(client: ChatClient): HistoryClient {
 		roomRecord: (id) => client.roomRecord(id),
 		restore: (state) => client.restore(state),
 		beforeFreshSession: (hook) => client.beforeFreshSession(hook),
-		olderPagesFrom: (source) => client.olderPagesFrom(source)
+		olderPagesFrom: (source) => client.olderPagesFrom(source),
+		keptBelow: (roomId, from) => client.keptBelow(roomId, from)
 	};
 }
 
@@ -61,7 +66,8 @@ function stub(): HistoryClient {
 		roomRecord: () => undefined,
 		restore: () => true,
 		beforeFreshSession: () => undefined,
-		olderPagesFrom: () => undefined
+		olderPagesFrom: () => undefined,
+		keptBelow: () => undefined
 	};
 }
 
@@ -141,6 +147,9 @@ describe('HistoryKeeper', () => {
 		clients.push(client);
 		const keeper = new HistoryKeeper({ indexedDB, locks: null });
 		await keeper.restore(saved(client));
+		// The client says it has what was kept, for a page reading it before it connects (`keptTimeline`).
+		expect(client.snapshot().keptRestores).toBe(1);
+		expect(client.keptTimeline('general')?.order.length).toBeGreaterThan(0);
 		// Another tab writes a message this one never had.
 		const ghost = { message_id: '1710000000099', log_id: '1710000000099', room_id: 'general', from: { user_id: 'ada' } };
 		await writeHistory(db, { changes: [], whole: [{ room: 'general', messages: [ghost], reactions: [], memberships: [] }], rooms: [], dropped: [], meta }, new Set());
@@ -195,6 +204,79 @@ describe('HistoryKeeper', () => {
 		expect(ids(third.snapshot(), 'general').slice(0, -1)).toEqual(all);
 		// Every older page came from this device: the server was asked only for what came since.
 		expect(historyOf(server, 'general', from).every((params) => params?.after !== undefined)).toBe(true);
+	});
+
+	it('adds older pages from the server below what is kept without the client installing them, and pages back from them', async () => {
+		const server = new MemoryProtocolServer({ account: true });
+		for (let n = 0; n < 400; n++) server.post('general', 'ada', `#${n}`);
+		const indexedDB = new IDBFactory();
+		const client = new ChatClient(URL, 'Ada', server.factory);
+		clients.push(client);
+		const keeper = new HistoryKeeper({ indexedDB, locks: null });
+		keeper.watch(saved(client));
+		client.start();
+		await waitFor(() => Boolean(room(client.snapshot(), 'general')?.loaded));
+		await keeper.flush();
+		const held = ids(client.snapshot(), 'general');
+		let floor = keeper.keptFloor('general');
+		expect(floor).toEqual({ from: room(client.snapshot(), 'general')!.olderBefore, older: true });
+		while (floor?.older) {
+			const page = await client.fetchOlder('general', decrement(floor.from!), 200);
+			const next = await keeper.addOlder('general', page);
+			expect(next).toBeDefined();
+			floor = next;
+		}
+		// Nothing installed, nothing redrawn: the client holds what it held.
+		expect(ids(client.snapshot(), 'general')).toEqual(held);
+		const oldest = server.frames.length;
+		// Kept now, from the start: a quote finds the first message, and reading back pages from this device alone.
+		const first = (await keeper.keptMessages(URL, ACCOUNT, [held[0]])).size;
+		expect(first).toBe(1);
+		await keeper.flush();
+		while (room(client.snapshot(), 'general')?.olderAvailable) await client.loadOlder('general');
+		expect(ids(client.snapshot(), 'general').length).toBeGreaterThanOrEqual(400);
+		expect(historyOf(server, 'general', oldest).filter((params) => params?.before !== undefined)).toEqual([]);
+		// Not the writer (keeping off, another tab): nothing to add to.
+		await keeper.stop();
+		expect(keeper.keptFloor('general')).toBeUndefined();
+	});
+
+	it('keeps what the server lets go of, and reading back goes on into it from this device, after a reload too', async () => {
+		const server = new MemoryProtocolServer({ account: true });
+		for (let n = 0; n < 120; n++) server.post('general', 'ada', `#${n}`);
+		const indexedDB = new IDBFactory();
+		const first = new ChatClient(URL, 'Ada', server.factory);
+		clients.push(first);
+		const keeper = new HistoryKeeper({ indexedDB, locks: null });
+		keeper.watch(saved(first));
+		first.start();
+		await waitFor(() => Boolean(room(first.snapshot(), 'general')?.loaded));
+		while (room(first.snapshot(), 'general')?.olderAvailable) await first.loadOlder('general');
+		const all = ids(first.snapshot(), 'general');
+		await keeper.flush();
+		// The server keeps only its newest 30 now: the client lets the rest go, this device keeps them.
+		server.forget('general', all.length - 30);
+		await waitFor(() => ids(first.snapshot(), 'general').length === 30);
+		const floor = room(first.snapshot(), 'general')!.historyLogId;
+		expect(floor).toBe(all.at(-30));
+		await waitFor(() => Boolean(room(first.snapshot(), 'general')?.olderAvailable));
+		const from = server.frames.length;
+		while (room(first.snapshot(), 'general')?.olderAvailable) await first.loadOlder('general');
+		expect(ids(first.snapshot(), 'general')).toEqual(all);
+		// From this device alone: the server has none of it.
+		expect(historyOf(server, 'general', from)).toEqual([]);
+		await keeper.flush();
+		await keeper.stop();
+		first.stop();
+
+		// Restored, it still reaches below the floor.
+		const second = new ChatClient(URL, 'Ada', server.factory);
+		clients.push(second);
+		new HistoryKeeper({ indexedDB, locks: null }).watch(saved(second));
+		second.start();
+		await waitFor(() => Boolean(room(second.snapshot(), 'general')?.loaded));
+		while (room(second.snapshot(), 'general')?.olderAvailable) await second.loadOlder('general');
+		expect(ids(second.snapshot(), 'general')).toEqual(all);
 	});
 
 	it('pages from the server what a shorter retention pruned from this device', async () => {
@@ -328,6 +410,56 @@ describe('HistoryKeeper', () => {
 		await keeper.stop();
 	});
 
+	it('lets go of writing when its client stops, so the window that took the server writes', async () => {
+		// Exclusive Web Locks, shared by the two windows: `ifAvailable`, and waiting for one held.
+		const held = new Set<string>();
+		const waiting = new Map<string, (() => void)[]>();
+		const locks = {
+			request(name: string, options: LockOptions | LockGrantedCallback<unknown>, callback?: LockGrantedCallback<unknown>) {
+				const granted = (callback ?? options) as LockGrantedCallback<unknown>;
+				const run = async () => {
+					held.add(name);
+					try { return await granted({ name, mode: 'exclusive' } as Lock); } finally {
+						held.delete(name);
+						waiting.get(name)?.shift()?.();
+					}
+				};
+				if (!held.has(name)) return run();
+				if (callback && (options as LockOptions).ifAvailable) return Promise.resolve(granted(null));
+				return new Promise<void>((resolve) => { if (!waiting.has(name)) waiting.set(name, []); waiting.get(name)!.push(resolve); }).then(run);
+			}
+		} as unknown as LockManager;
+		const server = new MemoryProtocolServer({ account: true });
+		const indexedDB = new IDBFactory();
+		const older = new ChatClient(URL, 'Ada', server.factory);
+		const newer = new ChatClient(URL, 'Ada', server.factory);
+		clients.push(older, newer);
+		const olderKeeper = new HistoryKeeper({ indexedDB, locks });
+		const newerKeeper = new HistoryKeeper({ indexedDB, locks });
+		olderKeeper.watch(saved(older));
+		older.start();
+		await waitFor(() => Boolean(room(older.snapshot(), 'general')?.loaded));
+		await olderKeeper.flush();
+		expect(held.has(`apron-history ${URL}`)).toBe(true);
+
+		newerKeeper.watch(saved(newer));
+		newer.start();
+		await waitFor(() => Boolean(room(newer.snapshot(), 'general')?.loaded));
+		// The older window writes for the server while it runs: the newer waits.
+		expect(waiting.get(`apron-history ${URL}`)?.length).toBe(1);
+
+		// Another window took the server: the older stops, and the newer writes what comes from then on.
+		older.stop();
+		const posted = server.post('general', 'grace', 'While the older window stepped aside');
+		await waitFor(() => ids(newer.snapshot(), 'general').includes(posted));
+		await waitFor(() => !waiting.get(`apron-history ${URL}`)?.length);
+		await newerKeeper.flush();
+		const kept = await readKept(await accountDb(indexedDB));
+		expect(kept?.messages.some((message) => message.message_id === posted)).toBe(true);
+		await newerKeeper.stop();
+		await olderKeeper.stop();
+	});
+
 	it('writes nothing back once another tab has forgotten what is kept', async () => {
 		const server = new MemoryProtocolServer({ account: true });
 		const indexedDB = new IDBFactory();
@@ -457,6 +589,22 @@ describe('HistoryKeeper', () => {
 		expect(runs).toBe(2);
 	});
 
+	it('restores at once when started with no network, which connecting waits for', () => {
+		vi.stubGlobal('navigator', { onLine: false });
+		try {
+			const server = new MemoryProtocolServer();
+			const client = new ChatClient(URL, 'Ada', server.factory);
+			clients.push(client);
+			let runs = 0;
+			client.beforeFreshSession(async () => { runs++; });
+			client.start();
+			expect(runs).toBe(1);
+			expect(client.snapshot().status).not.toBe('connecting');
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('writes nothing for a guest', async () => {
 		const server = new MemoryProtocolServer();
 		const indexedDB = new IDBFactory();
@@ -486,6 +634,30 @@ describe('HistoryKeeper', () => {
 		expect(await keeper.searchKept(URL, 'someone_else', everything)).toEqual([]);
 		expect(await keeper.searchKept('wss://other.example/', ACCOUNT, everything)).toEqual([]);
 		expect((await listHistories(indexedDB)).map((entry) => [entry.server, entry.userId])).toEqual([[URL, ACCOUNT]]);
+		await keeper.stop();
+	});
+
+	it('finds kept messages by id only in the history of the account asked for, within the retention, making none for another', async () => {
+		const server = new MemoryProtocolServer({ account: true });
+		const indexedDB = new IDBFactory();
+		const client = new ChatClient(URL, 'Ada', server.factory);
+		clients.push(client);
+		const keeper = new HistoryKeeper({ indexedDB, locks: null });
+		keeper.watch(saved(client));
+		client.start();
+		await waitFor(() => Boolean(room(client.snapshot(), 'general')?.loaded));
+		await keeper.flush();
+		const kept = room(client.snapshot(), 'general')!.timeline.order[0];
+		const found = await keeper.keptMessages(URL, ACCOUNT, [kept, '404']);
+		expect([...found.keys()]).toEqual([kept]);
+		expect(found.get(kept)).toEqual(client.message(kept));
+		expect((await keeper.keptMessages(URL, 'someone_else', [kept])).size).toBe(0);
+		expect((await keeper.keptMessages('wss://other.example/', ACCOUNT, [kept])).size).toBe(0);
+		expect((await listHistories(indexedDB)).map((entry) => [entry.server, entry.userId])).toEqual([[URL, ACCOUNT]]);
+		// Not one older than the retention, which the next prune drops.
+		const recent = new HistoryKeeper({ indexedDB, locks: null, retentionMs: 1, now: () => Number(kept) + 2 });
+		expect((await recent.keptMessages(URL, ACCOUNT, [kept])).size).toBe(0);
+		expect((await new HistoryKeeper({ indexedDB, locks: null, retentionMs: 10, now: () => Number(kept) + 2 }).keptMessages(URL, ACCOUNT, [kept])).size).toBe(1);
 		await keeper.stop();
 	});
 
@@ -599,6 +771,46 @@ describe('HistoryKeeper', () => {
 			expect(vi.getTimerCount()).toBe(0);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it('shows again the terminals closed by the accounts whose history goes', async () => {
+		vi.stubGlobal('localStorage', memoryStorage());
+		try {
+			closedTerminals.load();
+			const keeper = new HistoryKeeper({ indexedDB: new IDBFactory(), locks: null });
+			const other = 'wss://other.example/';
+			const keys = [terminalKey(URL, 'ada', { embed_id: 'e' })!, terminalKey(URL, 'zed', { embed_id: 'e' })!, terminalKey(other, 'ada', { embed_id: 'e' })!];
+			const closed = () => keys.map((key) => closedTerminals.has(key));
+			for (const key of keys) closedTerminals.close(key);
+			await keeper.forget(URL, 'zed');
+			expect(closed()).toEqual([true, false, true]);
+			await keeper.forget(URL);
+			expect(closed()).toEqual([false, false, true]);
+			await keeper.forget();
+			expect(closed()).toEqual([false, false, false]);
+		} finally {
+			vi.unstubAllGlobals();
+			closedTerminals.load();
+		}
+	});
+
+	it('forgets that an account whose history goes was the last signed in to its server', async () => {
+		vi.stubGlobal('localStorage', memoryStorage());
+		try {
+			const keeper = new HistoryKeeper({ indexedDB: new IDBFactory(), locks: null });
+			const other = 'wss://other.example/';
+			saveLastAccount(URL, 'ada');
+			saveLastAccount(other, 'ada');
+			const last = () => [URL, other].map((server) => loadLastAccount(server));
+			await keeper.forget(URL, 'zed');
+			expect(last()).toEqual(['ada', 'ada']);
+			await keeper.forget(URL, 'ada');
+			expect(last()).toEqual([undefined, 'ada']);
+			await keeper.forget();
+			expect(last()).toEqual([undefined, undefined]);
+		} finally {
+			vi.unstubAllGlobals();
 		}
 	});
 

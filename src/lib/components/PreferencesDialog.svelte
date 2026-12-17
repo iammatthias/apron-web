@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { clearLabels, historySettings, RETENTIONS, storageUsed, type KeptSummary } from '$lib/history/settings.svelte';
 	import type { KeptHistoryControls } from '$lib/history/history-keeper';
+	import { ANIMATION_MODES, animationSettings } from '$lib/ui/animation-settings.svelte';
 	import { MEDIA_POLICIES, mediaSettings, parseBlockedOrigins, parseMediaOrigins } from '$lib/ui/media-settings.svelte';
 	import { appearanceSettings, cssForTheme, parseThemeCss, THEME_CSS_MAX, THEMES, type ThemeId, type ThemeMode } from '$lib/ui/appearance.svelte';
 	import type { NotificationPermissionState, NotificationTestResult } from '$lib/ui/notifications';
@@ -16,8 +17,8 @@
 	import { pausedUntilLabel, type PausedUntil } from '$lib/ui/pause';
 	import PauseNotifications from './PauseNotifications.svelte';
 	import StatusPicker from './StatusPicker.svelte';
-	import { NOTIFY_SCOPES, notifyScopeNotes, pushWake } from '$lib/ui/notify-scopes';
-	import type { WebPushPreference } from '$lib/ui/web-push';
+	import { NOTIFY_SCOPES, notifyScopeNotes, pushTriggers } from '$lib/ui/notify-scopes';
+	import { pushStatusNote, type WebPushPreference } from '$lib/ui/web-push';
 
 	interface Props {
 		open?: boolean;
@@ -82,8 +83,10 @@
 	];
 	/** While push is on, checked scopes this server doesn't push say they are desktop only. */
 	let scopeNotes = $derived(notifyScopeNotes(notifyScopes, webPush?.offered ?? [], webPush?.enabled === true));
-	/** Push is on, but `wake` (the checked scopes the server pushes) is empty: it wakes for nothing. */
-	let pushesNothing = $derived(pushWake(notifyScopes, webPush?.offered ?? [])?.length === 0);
+	/** Push is on, but the `triggers` it would send (the checked scopes the server pushes for) are empty: nothing to push for, so it isn't registered. */
+	let pushesNothing = $derived(pushTriggers(notifyScopes, webPush?.offered ?? [])?.length === 0);
+	/** Push is on, but the server says its pushes stopped arriving (§4.9.1): why, in a sentence. */
+	let pushStopped = $derived(pushStatusNote(webPush?.status));
 	/** The theme's CSS as edited; applying it makes it the custom theme. */
 	let themeDraft = $state('');
 	let themeError = $state('');
@@ -117,7 +120,7 @@
 
 	/** Deletes what is kept, asked first: the signed-in account's, or every account's on this device. */
 	async function clearKept(which: 'current' | 'all'): Promise<void> {
-		if (!keptHistory || !confirm(`Delete the history this device keeps for ${which === 'current' ? 'this account' : 'every account'}? This cannot be undone.`)) return;
+		if (!keptHistory || !confirm(`Delete the history this device keeps for ${which === 'current' ? 'this account' : 'every account'}? This can’t be undone.`)) return;
 		if (which === 'all') await keptHistory.forget();
 		else if (keptAccount) await keptHistory.forget(keptAccount.server, keptAccount.userId);
 		keptRead++;
@@ -126,6 +129,12 @@
 	/** Export's Include private rooms: off each time Preferences opens, so private rooms go only when asked for. */
 	let exportPrivate = $state(false);
 
+	/** What the chosen animation mode does, under it. */
+	let animationNote = $derived(
+		animationSettings.mode === 'always' ? 'GIFs play for 5 seconds, then hold still.'
+		: animationSettings.mode === 'never' ? 'GIFs hold still until you press Play.'
+		: 'Follows your device’s reduced motion setting.'
+	);
 	/** What the chosen media policy loads, under it: the server, by name, and the trusted origins. */
 	let mediaNote = $derived(mediaSettings.policy === 'any' ? 'Everything, from any site.' : `From ${serverHost ?? 'this server'} and the trusted origins below. Other images wait for a click.`);
 	/** The trusted origins, one per line as hosts, as the field shows them. */
@@ -133,7 +142,7 @@
 	/** The blocked origins, one per line as hosts, as their field shows them. */
 	let blockedSites = $derived(mediaSettings.blocked.map((origin) => new URL(origin).host).join('\n'));
 
-	type Note = { text: string; tone?: 'ok' | 'err' };
+	type Note = { text: string; tone?: 'ok' | 'warn' | 'err' };
 	/**
 	 * What the Notifications switch says under it, which the switch refers to: whether it
 	 * is on, and how far it reaches, only while Apron is open or while it's closed too
@@ -150,6 +159,8 @@
 		if (!webPush.supported) return { text: webPush.homeScreen ? `${open} Add it to your Home Screen to be alerted when it’s closed.` : `${open} This browser can’t alert when it’s closed.`, tone: 'ok' };
 		if (webPush.heldBy) return { text: `${open} When it’s closed, this browser alerts only for ${webPush.heldBy}.`, tone: 'ok', action: 'Alert for this server instead' };
 		if (webPush.enabled && pushesNothing) return { text: `${open} None of your choices below alert when it’s closed.`, tone: 'ok' };
+		// Some deliveries failed, which is worth noticing but needn't mean none arrive; paused is the server's choice, said plainly.
+		if (webPush.enabled && pushStopped) return { text: pushStopped.text, ...(pushStopped.tone ? { tone: pushStopped.tone } : {}) };
 		if (webPush.enabled) return { text: 'On, even when Apron is closed.', tone: 'ok' };
 		return { text: open, tone: 'ok', action: 'Alert when it’s closed, too' };
 	});
@@ -299,7 +310,7 @@
 			{@render profile?.()}
 		{:else if preferencesSection === 'notifications'}
 			<SettingRow title="Notifications" class="ap-pref-notifications">
-				<p class={['ap-pref-note', notificationsNote.tone === 'ok' && 'ap-tone-ok', notificationsNote.tone === 'err' && 'ap-tone-danger']} id="ap-pref-notifications-note">{notificationsNote.text}</p>
+				<p class={['ap-pref-note', notificationsNote.tone === 'ok' && 'ap-tone-ok', notificationsNote.tone === 'warn' && 'ap-tone-warn', notificationsNote.tone === 'err' && 'ap-tone-danger']} id="ap-pref-notifications-note">{notificationsNote.text}</p>
 				<p class="ap-pref-test">
 					{#if notificationsNote.action}<Button size="sm" variant="ghost" label={notificationsNote.action} onclick={onwebpush} />{/if}
 					<Button size="sm" variant="ghost" label={testNotificationStatus === 'sending' ? 'Sending…' : 'Send a test notification'} disabled={testNotificationStatus === 'sending' || !notificationsSupported || notificationPermission === 'denied'} onclick={sendTestNotification} />
@@ -341,6 +352,13 @@
 				<p class="ap-pref-help">Whether Apron is open or closed. At least one stays on; the switch above turns notifications off.</p>
 			</div>
 		{:else if preferencesSection === 'media'}
+			<SettingRow title="Play animations" for="ap-media-animations" hint={animationNote} hintTestid="animations-note" class="ap-pref-media-setting">
+				{#snippet control()}
+					<select id="ap-media-animations" class="ap-field ap-pref-select" value={animationSettings.mode} onchange={(event) => animationSettings.set(event.currentTarget.value)} data-testid="animations">
+						{#each ANIMATION_MODES as mode (mode.value)}<option value={mode.value}>{mode.label}</option>{/each}
+					</select>
+				{/snippet}
+			</SettingRow>
 			<SettingRow title="Load images from" for="ap-media-policy" hint={mediaNote} hintTestid="media-note" class="ap-pref-media-setting">
 				{#snippet control()}
 					<select id="ap-media-policy" class="ap-field ap-pref-select" value={mediaSettings.policy} onchange={(event) => mediaSettings.update(event.currentTarget.value)} data-testid="media-policy">
@@ -387,10 +405,10 @@
 				{/snippet}
 			</SettingRow>
 		{:else}
-			<SettingRow title="Mode" for="ap-theme-mode" hint="System follows your operating system’s light or dark preference." class="ap-pref-theme-setting">
+			<SettingRow title="Mode" for="ap-theme-mode" hint="System Default follows your device’s light or dark setting." class="ap-pref-theme-setting">
 				{#snippet control()}
 					<select id="ap-theme-mode" class="ap-field ap-pref-select" value={appearanceSettings.current.mode} onchange={(event) => setThemeMode(event.currentTarget.value)}>
-						<option value="system">System</option>
+						<option value="system">System Default</option>
 						<option value="light">Light</option>
 						<option value="dark">Dark</option>
 					</select>

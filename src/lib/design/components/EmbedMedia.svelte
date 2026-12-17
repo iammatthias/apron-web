@@ -1,6 +1,6 @@
 <script lang="ts">
 	/* the player for an embed's og.video (poster: og.image) or, without one, og.audio (§4.8.1); nothing when neither loads.
-	   Shared by uploads and link cards. */
+	   Link cards play it in the card. */
 	import type { OG } from './types';
 	import { ogRatio, safeHttp } from './util';
 

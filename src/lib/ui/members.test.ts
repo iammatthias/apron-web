@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { absentMentions, addMembers, couldNotAdd, isGuest, memberSections, roleSets, unheldRoleHolders, userIdToAdd } from './members';
+import { absentInMessages, absentMentions, absentMentionsCss, addMembers, byLastWrote, knownMemberIds, couldNotAdd, isGuest, lastWrote, memberSections, roleSets, unheldRoleHolders, userIdToAdd, outsidersOf } from './members';
 
 describe('adding a member', () => {
 	it('takes exactly the user_id typed, with or without @, and never a display name, which isn’t unique', () => {
@@ -20,7 +20,7 @@ describe('adding a member', () => {
 		expect(joinRoom.mock.calls).toEqual([['r1', 'bob'], ['r1', 'carol'], ['r1', 'dev']]);
 		expect(refused).toEqual([{ userId: 'carol', message: 'In too many private rooms.' }]);
 		expect(couldNotAdd([...refused, { userId: 'dev', message: 'Unknown user' }], (id) => id.toUpperCase()))
-			.toBe('Couldn’t add CAROL: In too many private rooms. Couldn’t add DEV: Unknown user.');
+			.toBe('Unable to add CAROL: In too many private rooms. Unable to add DEV: Unknown user.');
 	});
 });
 
@@ -75,6 +75,28 @@ describe('mentioning someone who isn’t in the room', () => {
 		expect(absentMentions(['bob'], { ...room, memberCount: 40 }, skip)).toEqual([]);
 		expect(absentMentions(['bob'], { ...room, memberCount: 2 }, skip)).toEqual(['bob']);
 	});
+
+	it('finds whom the messages mention who isn’t a member, for their chips in the timeline', () => {
+		const messages = [{ body: { mentions: ['bob', 'ada'] } }, {}, { body: { mentions: ['carol', 'bob', 'me'] } }];
+		const memberIds = knownMemberIds(room.members, undefined);
+		expect(absentInMessages(messages, memberIds)).toEqual(['bob', 'carol']);
+		expect(knownMemberIds(room.members, 40)).toBeUndefined();
+		expect(knownMemberIds(undefined, undefined)).toBeUndefined();
+		expect(absentInMessages(messages, undefined)).toEqual([]);
+		expect(absentInMessages([{ body: {} }], memberIds)).toEqual([]);
+		// Anyone may send a `mentions` that isn't a list: it names no one, and nothing throws.
+		expect(absentInMessages([{ body: { mentions: 5 } }, { body: { mentions: { bob: 1 } } }, { body: { mentions: 'bob' } }, { body: { mentions: ['bob'] } }], memberIds)).toEqual(['bob']);
+		// An ID written before Ada's changed (§3.3) is hers: she's here, under the one she has now.
+		expect(absentInMessages([{ body: { mentions: ['guest_1', 'bob'] } }], memberIds, (id) => (id === 'guest_1' ? 'ada' : id))).toEqual(['bob']);
+	});
+
+	it('greys those chips with a rule that no ID can break out of', () => {
+		expect(absentMentionsCss([])).toBe('');
+		const css = absentMentionsCss(['bob', 'x"]</style><b>']);
+		expect(css).toContain('.ap-mention[data-user-id="bob"]');
+		expect(css).toContain('[data-user-id="x\\22 \\5d \\3c \\2f style\\3e \\3c b\\3e "]');
+		expect(css).not.toMatch(/[<>]/);
+	});
 });
 
 describe('member sections', () => {
@@ -99,5 +121,35 @@ describe('member sections', () => {
 	it('has one Members section without presence, or where nobody has a status, even for a status kept from before', () => {
 		expect(sections([{ id: 'a', status: 'offline' }, { id: 'b', status: 'online' }], false)).toEqual([['Members', ['a', 'b']]]);
 		expect(sections([{ id: 'a' }, { id: 'b', status: '' }])).toEqual([['Members', ['a', 'b']]]);
+	});
+});
+
+describe('people to mention who aren’t here', () => {
+	const skip = (user: { user_id: string }) => user.user_id === 'me' || user.user_id.startsWith('guest_');
+	const known = [{ user_id: 'ada', name: 'Ada' }, { user_id: 'bob', name: 'Bob', roles: ['mod'] }, { user_id: 'me' }, { user_id: 'guest_3' }];
+
+	it('are everyone else the session knows, marked outside, but you and guests', () => {
+		expect(outsidersOf(known, [{ user_id: 'ada' }], undefined, skip)).toEqual([{ id: 'bob', name: 'Bob', roles: ['mod'], outside: true }]);
+	});
+
+	it('are no one while the members aren’t all known, nor when everyone is here', () => {
+		expect(outsidersOf(known, undefined, undefined, skip)).toEqual([]);
+		expect(outsidersOf(known, [{ user_id: 'ada' }], 9, skip)).toEqual([]);
+		expect(outsidersOf(known, [{ user_id: 'ada' }, { user_id: 'bob' }], undefined, skip)).toEqual([]);
+	});
+});
+
+describe('lastWrote and byLastWrote', () => {
+	const message = (id: string, userId: string) => ({ message_id: id, room_id: 'r', from: { user_id: userId } });
+	const messages = [message('10', 'bea'), message('20', 'cal'), message('30', 'bea'), message('9', 'dee')];
+	const timeline = { order: ['9', '10', '20', '30'], events: Object.fromEntries(messages.map((entry) => [entry.message_id, entry])) } as never;
+
+	it('takes each user’s newest message in one pass, newest first', () => {
+		expect([...lastWrote(timeline)]).toEqual([['bea', '30'], ['cal', '20'], ['dee', '9']]);
+	});
+
+	it('orders whoever wrote last first, and those never seen writing after, as given', () => {
+		const people = ['eli', 'dee', 'bea', 'ann', 'cal'].map((user_id) => ({ user_id }));
+		expect(byLastWrote(people, lastWrote(timeline)).map((person) => person.user_id)).toEqual(['bea', 'cal', 'dee', 'eli', 'ann']);
 	});
 });

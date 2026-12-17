@@ -127,6 +127,16 @@ export interface RoomSnapshot {
 	 * `loadOlder`; its message count is a lower bound until they are.
 	 */
 	olderAvailable?: boolean;
+	/**
+	 * While `olderAvailable`: the `log_id` the oldest page loaded starts at. Older records are before it, whatever the
+	 * `message_id`s loaded (a message moved in keeps its own, older one).
+	 */
+	olderBefore?: string;
+	/**
+	 * Records older than the server keeps (below `historyLogId`) are loaded, from this device's history: what only it
+	 * has. The server can't take a reply to them.
+	 */
+	localLoaded?: true;
 	/** A `loadOlder` request is in flight. */
 	loadingOlder?: boolean;
 	/** Your read cursor in this room (§4.6), as the server last reported or you advanced it. */
@@ -185,6 +195,20 @@ export interface RoomListing {
  * category the server gave: posts, reactions, joins, leaves and room changes
  * (`write`), or only requests that add an upload (`upload`).
  */
+/**
+ * A page of one room's history fetched without installing it (`ChatClient.fetchOlder`): its records that belong to
+ * the room (a snapshot of a message moved elsewhere is in the log too, and left out), and where the page starts.
+ */
+export interface FetchedPage {
+	messages: MessageRecord[];
+	reactions: ReactionSet[];
+	memberships: MembershipEntry[];
+	/** The page's first `log_id` (§4.3.2): the next page back ends just before it. None for an empty page. */
+	first?: string;
+	/** More records lie before `first`, within the bounds asked. */
+	more: boolean;
+}
+
 export type LimitScope = 'history' | 'message' | 'write' | 'upload';
 
 /** A wait the server asked for: until requests of its scope go again, in epoch milliseconds. */
@@ -225,6 +249,8 @@ export interface UploadState {
 	progress?: number;
 	/** Why the write failed; the server then publishes the message without the embed. */
 	failed?: string;
+	/** The file itself on this device, as an object URL, to show while it's written: an image's. */
+	preview?: string;
 }
 
 /** A file for an upload embed, with an image's dimensions when known. */
@@ -234,6 +260,8 @@ export interface UploadFile {
 	title?: string;
 	width?: number;
 	height?: number;
+	/** The file as an object URL, shown in its place while it's written (`UploadState.preview`). */
+	preview?: string;
 }
 
 export interface PendingOperation {
@@ -262,8 +290,8 @@ export interface ClientSnapshot {
 	/**
 	 * How this browser signed in to that account: `token` means a kept token
 	 * is its only way back in here, worth adding another way to (§3.2.1);
-	 * `link`, an email or an external sign-in, not known which (a link of no
-	 * proposal made here, on a server that offers both).
+	 * `link`, a sign-in link of no proposal made here, kept from before links
+	 * could only be email ones (§4.11).
 	 */
 	signedInWith?: 'webauthn' | 'email' | 'external' | 'link' | 'token';
 	/** How this browser can get back into the account: how it signed in, then what it added (§4.10, §4.11). */
@@ -276,13 +304,13 @@ export interface ClientSnapshot {
 	/** The sign-in guard is held by a passkey ceremony (true) or an addition's approval (false). */
 	passkeyBusy?: boolean;
 	/**
-	 * A sign-in proposal waiting for its code (§4.11): its scheme, the server
+	 * An email sign-in proposal waiting for its code (§4.11): the server
 	 * whose connection proposed it and alone takes the code, and the address
-	 * an email went to, or the page of an external sign-in that shows the
-	 * code. Gone once used, replaced, or once that connection closes (by the
-	 * server, or on expiry); the proposal's link may still work after that.
+	 * the email went to. Gone once used, replaced, or once that connection
+	 * closes (by the server, or on expiry); the proposal's link may still work
+	 * after that.
 	 */
-	signInCode?: { scheme: 'email' | 'external'; url: string; email?: string; page?: string };
+	signInCode?: { scheme: 'email'; url: string; email?: string };
 	/**
 	 * Signed in as someone who only reads (`ext:permissions` with
 	 * `write: false`, as a server may keep its guests): posting, reacting,
@@ -303,6 +331,12 @@ export interface ClientSnapshot {
 	roomMutes?: Record<string, number | true>;
 	/** The server refused this device's `push_register` (§4.9): its message, until one succeeds. */
 	pushError?: string;
+	/**
+	 * How the server's deliveries to this device's push registration go, as its latest `push_register` result said
+	 * (§4.9.1): for the account signed in and the registration it has now. Absent until a result carries `state`,
+	 * as a version 10 server's `{}` doesn't.
+	 */
+	pushStatus?: PushStatus;
 	/** This connection's rooms are listed: joined ones (capability `rooms`), else the default room. */
 	roomsListed?: boolean;
 	error?: string;
@@ -345,6 +379,11 @@ export interface ClientSnapshot {
 	 * server lists: a link to a room missing from one should wait for the fresh listing. Absent when none is.
 	 */
 	keptListings?: string[];
+	/**
+	 * How many times what this device kept has been brought in (`ChatClient.restore`): what reads `keptTimeline`, which
+	 * isn't in the snapshot, reads it again as this changes. Absent before the first.
+	 */
+	keptRestores?: number;
 	/**
 	 * When this client received the change of each other user's shown status
 	 * from one it showed (not `offline`, not `""`) to `offline`, in epoch
@@ -410,11 +449,19 @@ export interface ClientSnapshot {
 /**
  * The params of `push_register` (§4.9): `kind` is a key of `server.push`,
  * `url` identifies the registration, `push_id` names it in payloads, and the
- * rest is specific to the kind, such as a web push subscription's `keys`.
+ * rest is specific to the kind, such as a web push subscription's `subscription_keys` (version 10's `keys`).
  */
 export interface PushRegistration extends JsonObject {
 	kind: string;
 	url: string;
+}
+
+/** A push registration's `state` and `reason` (§4.9.1), as a `push_register` result carries them. */
+export interface PushStatus {
+	/** `"on"`, `"failing"`, `"paused"`, or `"verifying"` (a webhook's); another value as the server sent it. */
+	state: string;
+	/** Why the latest verification or delivery failed, for programs: `<subject>: <reason>` by convention. */
+	reason?: string;
 }
 
 export interface OperationHandle<T extends JsonObject = JsonObject> {
@@ -438,6 +485,11 @@ export interface SendOptions {
 	mentions?: string[];
 	/** Extension data (§4.12), sent only to a server with capability `ext`. */
 	ext?: JsonObject;
+	/**
+	 * The request's `id`, for a message sent again with the same params as before (§1.2): one whose answer a lost
+	 * connection took, which the server, having it already, answers without posting it twice. A new one without.
+	 */
+	requestId?: string;
 }
 
 /**
@@ -455,7 +507,8 @@ export interface MessagePatch {
 	 * to a server with capability `ext`.
 	 */
 	ext?: JsonObject;
-	deleted?: true;
+	/** `true` replaces it with a tombstone; `false` saves a tombstone back with `body` (a tombstone otherwise stays one). */
+	deleted?: boolean;
 }
 
 /**
@@ -467,6 +520,8 @@ export interface EmbedEdits {
 	removed?: Embed[];
 	/** New titles, such as an upload's file name (§4.8.4). */
 	renamed?: Array<{ embed: Embed; title: string }>;
+	/** New embeds, after those kept: an upload's (`uploadEmbeds`) has its write in the result (§4.8.3). */
+	added?: Embed[];
 }
 
 export interface CreateRoomOptions {
@@ -482,9 +537,9 @@ export interface CreateRoomOptions {
 }
 
 /**
- * Changes to a room's client fields. Absent keys keep the latest record's
- * value; `null` clears `title` or `description`. `parent_room_id` and
- * `private` are fixed at creation.
+ * Changes to a room's client fields, which `room_set` merges (§4.2.4). Absent
+ * keys keep the room's value; `null` or `""` clears `title` or `description`.
+ * `parent_room_id` and `private` are fixed at creation.
  */
 export interface RoomPatch {
 	title?: string | null;

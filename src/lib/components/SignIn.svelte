@@ -10,14 +10,18 @@
 	 * read-only bar, a session held for a sign-in) lands here, so there is
 	 * one flow to keep right.
 	 */
-	import { onDestroy, untrack, type Snippet } from 'svelte';
-	import { normalizeWebSocketUrl, type ChatClient } from '$lib/protocol/client';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
+	import { normalizeWebSocketUrl, UNENCRYPTED_WARNING, type ChatClient } from '$lib/protocol/client';
+	import { isLoopback } from '$lib/protocol/external';
 	import { offeredSchemes, serverLabel, passkeyMessage, schemeUse } from '$lib/ui/connection';
 	import { greetings } from '$lib/ui/greetings.svelte';
-	import { codeStillFor, returnUrl, type SentCode } from '$lib/ui/sign-in-link';
+	import { codeStillFor, type SentCode } from '$lib/ui/sign-in-link';
+	import { isWebAuthnError, PasskeyPageNeeded, PasskeyPageOffered } from '$lib/protocol/passkey-route';
+	import { forgetPasskeyPage, passkeyPageSince, rememberPasskeyPage } from '$lib/ui/passkey-route-memory';
+	import { openSignInWindow, signInPageError } from '$lib/ui/sign-in-window';
 	import type { SessionView } from '$lib/ui/session.svelte';
 	import {
-		CANCELLED_TRY_CREATE, UNUSABLE_VIEW, chooseView, firstScheme, passkeyChoice, readsOnly, passkeyMode, signInHint, signInView, signOutThen, unusableMessage, usableSchemes,
+		CANCELLED_TRY_CREATE, refusedTryOn, tryPasskeyOn, UNUSABLE_VIEW, chooseView, firstScheme, passkeyChoice, readsOnly, passkeyMode, schemeName, schemeNames, signInHint, EXTERNAL_OPTION_PREFIX, expandExternal, externalOptions, signInView, signOutThen, unusableMessage, usableSchemes,
 		type ConnectStep, type PasskeyMode, type SignOutHandler, type Scheme
 	} from '$lib/ui/sign-in';
 	import { loadLastSignIn, saveDisplayName, saveServerUrl } from '$lib/ui/storage';
@@ -52,10 +56,17 @@
 		oncancel: () => void;
 		/** Signing out starts a different session: the page drops what it held from this one. */
 		onsignout: SignOutHandler;
+		/**
+		 * Connect to another server…, while connected: choosing a server other than this one, the submit is Connect,
+		 * which opens it in a new tab (the server's address) and leaves this one connected. This server still goes on here.
+		 */
+		onnewtab?: (url: string) => void;
+		/** `bind:`: the address of the server the card shows, while it shows one (signing in), for the page to leave out of Recent. */
+		inCard?: string;
 	}
 	let {
 		client, session, serverInput = $bindable(), displayName = $bindable(), busy = $bindable(false), passkeyUnavailable, canCancel,
-		initialScheme, initialEmail, initialError, header, initialChoosing = false, onconnect, onconnected, oncancel, onsignout
+		initialScheme, initialEmail, initialError, header, initialChoosing = false, onconnect, onconnected, oncancel, onsignout, onnewtab, inCard = $bindable()
 	}: Props = $props();
 
 	// The initial choice follows the request or the current session; the segmented control owns it from then on.
@@ -63,6 +74,8 @@
 	// address until a pick); unasked, `firstScheme` decides for each server in the field.
 	let scheme = $state<Scheme | undefined>(untrack(() => initialScheme));
 	let schemeFor = $state<string | undefined>();
+	/** The way the server's `external` goes that was picked (`ext:auth_external`), by its id. */
+	let wayPicked = $state<string | undefined>();
 	/** Signing out ended this panel's work: what is left is a guest, not a way in to remember. */
 	let signedOut = false;
 	/** On Passkey, Sign in or Create account: the viewer picks, the panel never guesses. */
@@ -80,15 +93,25 @@
 	let email = $state(untrack(() => initialEmail ?? ''));
 	let code = $state('');
 	/**
-	 * The code asked for, emailed to an address or shown by an external
-	 * sign-in page, and the server that will take it: the code field shows
-	 * while it is set, and the code only ever goes back to the connection that
-	 * proposed it, on that server (§4.11.2). Changing the Server field drops
-	 * it, and so does that connection closing.
+	 * The code emailed to an address, and the server that will take it: the
+	 * code field shows while it is set, and the code only ever goes back to
+	 * that server, on the connection that proposed it or, once that closed,
+	 * on a fresh one with the proposal's `state` (§4.11.2). Changing the
+	 * Server field drops it, and so does the proposal ending.
 	 */
 	let codeSent = $state<SentCode | undefined>();
-	/** A proposal or a code is under way, or an external sign-in page is opening in place of this one. */
+	/** A proposal or a code is under way, or a sign-in page is open (a window, or this tab on its way there). */
 	let codeBusy = $state(false);
+	/** Gives up the sign-in page open in a window (`authorize`): Cancel closes it. */
+	let pageAbort = $state.raw<AbortController | undefined>();
+	/** Starts a sign-in on a server's page again, in a new window, where its window reads as closed (`inSignInWindow`): the panel's Try again. */
+	let pageAgain = $state.raw<(() => void) | undefined>();
+	const offerAgain = (again: (() => void) | undefined) => (pageAgain = again);
+	const WINDOW_OPEN = 'Finish signing in in the window that opened.';
+	/** A sign-in window that reads as closed may only be cut off from this page, and still open behind it: its answer is still taken. */
+	const WINDOW_LOST = 'Still waiting for the sign-in window. Closed it before you finished? Try again.';
+	// The server's sign-in page, offered after a sign-in here used no passkey: the submit continues there.
+	let pageOffer = $state.raw<{ needed: PasskeyPageNeeded; url: string } | undefined>();
 	/** The pasted token for the Token scheme; cleared once handed to the client. */
 	let token = $state('');
 	/**
@@ -124,6 +147,11 @@
 	let known = $derived((sameServer ? session.server : undefined) ?? (greeting?.status === 'known' ? greeting.server : undefined));
 	/** Choosing the server: its address alone, and Continue. Then signing in, with what it offers. */
 	let step = $derived<'choose' | 'sign-in'>(choosing || !known ? 'choose' : 'sign-in');
+	$effect(() => {
+		inCard = step === 'sign-in' ? normalizedInput : undefined;
+	});
+	/** Choosing a server other than this one, from Connect to another server…: Connect opens it in a new tab (`onnewtab`). */
+	let opensTab = $derived(onnewtab !== undefined && step === 'choose' && !sameServer);
 	/** What the server offers for signing in or creating an account, in its order. */
 	let offered = $derived(known ? offeredSchemes(known) : []);
 	/** Those this client can drive here (passkeys only where the browser has them); none, and there is no way in. */
@@ -138,6 +166,8 @@
 		if (last === 'guest' && here && registered) return undefined;
 		return last && (schemes as string[]).includes(last) ? last : undefined;
 	});
+	/** Signed in to the server in the field on this device before, any way, offered still or not: its welcome can start folded. */
+	let signedInBefore = $derived(loadLastSignIn(normalizedInput) !== undefined);
 	/** The address the panel opened on: a scheme asked for with it belongs to it. */
 	const openedOn = untrack(() => normalizedInput);
 	let asked = $derived((schemeFor ?? openedOn) === normalizedInput ? scheme : undefined);
@@ -164,11 +194,24 @@
 		busy: Boolean(snapshot.authBusy) || codeBusy,
 		codeSent: Boolean(codeSentTo)
 	}));
+	// After a sign-in here used no passkey, the submit continues on the server's page (pageOffer).
+	// Only for the server it was offered for: Change, or another address in the field, lets it go.
+	let continuesOnPage = $derived(pageOffer !== undefined && pageOffer.url === normalizedInput && sameServer && !choosing && view.primary.action === `passkey-${pageOffer.needed.action}`);
+	let pageHost = $derived(pageOffer ? new URL(pageOffer.needed.external.url).host : '');
+	/** What the hint says while the panel is ready: a notice, if there is one, in place of the usual hint. */
+	let shownNotice = $derived(pageAgain ? WINDOW_LOST : (view.phase === 'ready' || codeBusy) && notice ? notice : '');
 	/**
 	 * Signing in with a passkey restores an account, name and all: the form
 	 * asks no display name for it, and none is applied to that account.
 	 */
 	let passkeyLogin = $derived(chosen === 'webauthn' && mode === 'login' && !(here && registered));
+	/**
+	 * External sign-in names the account on the server's page (§4.12), which
+	 * may suggest a name of its own, such as an ENS name or a Bluesky handle:
+	 * the form asks for none, and none is applied to the account. Signed in
+	 * here already, too: what it would ask goes nowhere.
+	 */
+	let externalChosen = $derived(chosen === 'external');
 	/** The server in the form by its host, as the hint names it. */
 	let host = $derived.by(() => {
 		try {
@@ -177,11 +220,34 @@
 			return undefined;
 		}
 	});
+	/** What each scheme is called: the server's label (§3.2), else this client's name, `external` by the host. */
+	let names = $derived(schemeNames(schemes, known?.labels, host));
+	/** The choices the form shows: `external` as each way the server lists (`ext:auth_external`), by its label. */
+	let shown = $derived(expandExternal(schemes, names, externalOptions(known)));
+	/** The external way chosen, among those shown: the one picked, else the first; none where the server lists none. */
+	let way = $derived.by(() => {
+		const ways = shown.schemes.filter((candidate) => candidate.startsWith(EXTERNAL_OPTION_PREFIX)).map((candidate) => candidate.slice(EXTERNAL_OPTION_PREFIX.length));
+		return wayPicked !== undefined && ways.includes(wayPicked) ? wayPicked : ways[0];
+	});
+	/** The choice the form marks: the external way, for `external`. */
+	let shownScheme = $derived(chosen === 'external' && way !== undefined ? `${EXTERNAL_OPTION_PREFIX}${way}` : chosen);
+	/** The server in the form is unencrypted `ws:` on another device: the connection can be read on the way, sign-in included. */
+	let unencrypted = $derived.by(() => {
+		try {
+			const url = new URL(normalizedInput);
+			return url.protocol === 'ws:' && !isLoopback(url.hostname);
+		} catch {
+			return false;
+		}
+	});
 	let hint = $derived.by(() => {
-		if (step === 'choose') return greeting?.status === 'contacting' ? `Connecting to ${host ?? 'the server'}…` : '';
+		if (step === 'choose') {
+			if (greeting?.status === 'contacting') return `Connecting to ${host ?? 'the server'}…`;
+			return warnsUnencrypted ? UNENCRYPTED_WARNING : '';
+		}
 		if (unusable) return '';
 		if (reader && chosen === 'guest') return 'Read-only: everyone reads here as the same guest, and nothing can be posted.';
-		return signInHint({ scheme: chosen, use, passkey: passkeyChosen, registered, phase: view.phase, here, guest: here && !registered, guestReadOnly, host });
+		return signInHint({ scheme: chosen, use, passkey: passkeyChosen, registered, phase: view.phase, here, guest: here && !registered, guestReadOnly, host, guestName: schemeName('guest', known?.labels) });
 	});
 	$effect(() => {
 		busy = view.phase === 'busy' || view.phase === 'connecting';
@@ -189,10 +255,17 @@
 	let errorText = $derived.by(() => {
 		if (error) return error;
 		if (step === 'choose' && greeting?.status === 'failed') return greeting.error;
-		if (unusable && known) return unusableMessage(serverName(known), offered, passkeyUnavailable);
+		if (unusable && known) return unusableMessage(serverName(known), offered, passkeyUnavailable, known.labels);
 		if (!pending || !snapshot.error) return '';
 		return snapshot.error === 'WebSocket connection error' ? 'Can’t reach the server. Check the address and try again.' : snapshot.error;
 	});
+	/** Choosing the server, the hint warns of `unencrypted`, unless an error already says more. */
+	let warnsUnencrypted = $derived(step === 'choose' && unencrypted && greeting?.status !== 'contacting' && !errorText);
+	/**
+	 * Signing in with a passkey, as last time here, where Create account is beside it: the hint about which passkeys
+	 * work here goes unsaid until something goes wrong. Where passkeys can't create an account, it says to make one another way.
+	 */
+	let quietPasskeyHint = $derived(lastUsed === 'webauthn' && passkeyLogin && passkeyChoice(use) && !errorText);
 
 	// An error is about the server it happened on: naming another one clears it.
 	let errorServer = untrack(() => normalizedInput);
@@ -211,23 +284,22 @@
 		});
 	});
 
-	// Closing the panel, however it closes, gives up a code still waiting, and a greeting being read: nothing here could use them any more.
+	// Closing the panel, however it closes, gives up a code still waiting, a sign-in window, and a greeting being read: nothing here could use them any more.
 	onDestroy(() => {
 		client.cancelSignInCode();
+		pageAbort?.abort();
 		greetings.cancel();
 	});
 
-	// A short code works only on the connection that asked for it (§4.11.2): once that closes (expired, dropped),
-	// there is nowhere to type it. The proposal outlives the connection, so an emailed link still works.
+	// A short code works on the connection that asked for it, or with the proposal's state on a fresh one (§4.11.2),
+	// so a dropped connection keeps it; once the proposal ends (expired, or an approval went unanswered) there is
+	// nowhere to type it. The server may keep the proposal longer, so an emailed link may still work.
 	$effect(() => {
 		if (!codeSent || codeBusy || snapshot.signInCode) return;
 		untrack(() => {
-			const emailed = codeSent?.scheme === 'email';
 			codeSent = undefined;
 			code = '';
-			error = emailed
-				? 'The connection that asked for that code has closed (it expired, or dropped), so the code can’t be typed here now. The link in the email may still work, or send a new code.'
-				: 'The connection that asked for that code has closed (it expired, or dropped). Start again to get a new code.';
+			error = 'The request for that code has ended (it expired, or the server stopped answering), so the code can’t be typed here now. The link in the email may still work, or send a new code.';
 		});
 	});
 
@@ -252,7 +324,23 @@
 
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
+		if (pageAgain) {
+			pageAgain();
+			// The submit waits again: the keyboard goes on to Cancel, beside it.
+			const form = event.currentTarget as HTMLFormElement;
+			void tick().then(() => form.querySelector<HTMLButtonElement>('.ap-connect-actions button:not([type="submit"])')?.focus());
+			return;
+		}
 		error = '';
+		if (continuesOnPage) {
+			void passkeyOnServerPage();
+			return;
+		}
+		if (opensTab) {
+			const normalized = checkedUrl();
+			if (normalized) onnewtab?.(normalized);
+			return;
+		}
 		const action = view.primary.action;
 		if (action === 'continue') {
 			void continueTo();
@@ -268,7 +356,7 @@
 		}
 		const normalized = serverUrl();
 		if (!normalized) return;
-		if (action !== 'token') {
+		if (action !== 'token' && action !== 'external-start') {
 			displayName = displayName.trim();
 			saveDisplayName(displayName);
 		}
@@ -281,11 +369,10 @@
 				else void sendCode(normalized);
 				return;
 			case 'email-code':
-			case 'external-code':
 				void signInWithCode();
 				return;
 			case 'external-start':
-				void startExternal(normalized);
+				void startExternal(normalized, way);
 				return;
 			case 'sign-out':
 				void signOut();
@@ -352,6 +439,7 @@
 	function change(): void {
 		error = '';
 		notice = '';
+		pageOffer = undefined;
 		dropAttempt();
 		if (codeSent) {
 			codeSent = undefined;
@@ -466,38 +554,54 @@
 	}
 
 	/**
-	 * Proposes an external sign-in to the server in the field (§4.11.5), on a
-	 * connection of its own as `sendCode` does, and opens the server's page.
-	 * It brings the viewer back to this app with a link, which the page signs
-	 * in with on its return; so the page is opened in place of this one. A
-	 * server that won't send the viewer back here shows a code on its page
-	 * instead: the page is offered as a link to open in a new tab, and the
-	 * code field shows.
+	 * External sign-in on the server in the field (§4.12): its sign-in page
+	 * opens in a window, now, while the tap allows one (or in this tab, where
+	 * the browser blocks it), at the address its begin names; the code it
+	 * sends back signs in on a connection of its own, which the client then
+	 * carries on with, as an emailed code does. In this tab the page leaves
+	 * the app, and the page's link controller finishes on its return.
 	 */
-	async function startExternal(url: string): Promise<void> {
+	async function startExternal(url: string, prefer?: string): Promise<void> {
 		error = '';
+		notice = '';
+		const popup = openSignInWindow();
+		const abort = new AbortController();
+		pageAbort = abort;
 		codeBusy = true;
-		let leaving = false;
+		if (popup) notice = WINDOW_OPEN;
+		const switching = url !== client.url;
+		// The account is named on the server's page: a guest's name, which the connection carries, isn't applied to it.
+		// An account signed in here keeps its own, untouched: clearing and restoring it would rename it.
+		const guestName = here && registered ? undefined : displayName;
+		if (guestName !== undefined) client.setDisplayName('');
 		try {
-			const { page, returns } = await client.proposeExternal(returnUrl(window.location), url);
-			if (returns) {
-				leaving = true;
-				window.location.assign(page);
-				return;
+			const { externalOnPage, inSignInWindow } = await import('$lib/ui/sign-in-page');
+			await inSignInWindow(popup, abort.signal, (popup, signal, hooks) => externalOnPage(client, url, { scheme: 'external', kind: 'sign-in' }, {
+				popup, signal, ...hooks, ...(prefer === undefined ? {} : { prefer }), beforeSwitch: () => (switching ? onconnect() : onsignout()())
+			}), offerAgain);
+			// What the account is called from here on, for the form and the next visit.
+			const kept = client.snapshot().you?.name;
+			if (kept) {
+				displayName = kept;
+				saveDisplayName(kept);
 			}
-			codeSent = { scheme: 'external', page, url };
-			code = '';
+			finish();
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : 'Unable to start signing in';
+			// A window opened before what runs the page could load.
+			popup?.close();
+			// Still the guest it was: it keeps its name.
+			if (guestName?.trim()) client.setDisplayName(guestName);
+			error = abort.signal.aborted ? 'Cancelled.' : signInPageError(cause, 'Unable to start signing in');
 		} finally {
-			// Busy until the page is replaced.
-			if (!leaving) codeBusy = false;
+			notice = '';
+			if (pageAbort === abort) pageAbort = undefined;
+			codeBusy = false;
 		}
 	}
 
 	/**
-	 * Signs in with the code (emailed, or shown by the sign-in page), approved
-	 * on the connection that asked for it, which the client then carries on
+	 * Signs in with the emailed code, approved on the connection that asked
+	 * for it, which the client then carries on
 	 * with; the bearer token in the result is kept to resume with (§3.2.1).
 	 * The page lets go of the view it held only once the code has worked.
 	 */
@@ -512,7 +616,7 @@
 			return;
 		}
 		if (!code.trim()) {
-			error = sent.scheme === 'email' ? 'Enter the code from the email.' : 'Enter the code from the sign-in page.';
+			error = 'Enter the code from the email.';
 			return;
 		}
 		error = '';
@@ -539,12 +643,77 @@
 	async function passkey(action: 'login' | 'register', followUp = false): Promise<void> {
 		error = '';
 		notice = '';
+		pageOffer = undefined;
 		const name = action === 'register' ? displayName.trim() || undefined : undefined;
 		// The guest's name, which the connection carries, isn't the account's: it stays as the account has it.
 		if (action === 'login') client.setDisplayName('');
+		const server = client.url;
+		let onPage = false;
+		// Where a sign-in worked on the server's page before: straight there, from this tap, with the window it
+		// needs opened now, while the browser still counts the tap. Used up as it's taken: only a page sign-in
+		// that comes back here keeps it, not one that leaves this tab or fails.
+		const since = action === 'login' ? passkeyPageSince(server) : undefined;
+		if (since !== undefined) forgetPasskeyPage(server);
+		let early = since !== undefined ? openSignInWindow() : undefined;
 		try {
-			await client.usePasskey(action, name);
+			try {
+				await client.usePasskey(action, name, { offerPage: true, preferPage: since !== undefined });
+			} catch (cause) {
+				// This page can't use the server's passkeys, or they worked on its passkey page before: that page.
+				if (!(cause instanceof PasskeyPageNeeded)) throw cause;
+				onPage = true;
+				const popup = early;
+				early = undefined;
+				await passkeyPage(cause, name, popup);
+			}
+			// Where a sign-in worked, for the next one on this device.
+			if (action === 'login') {
+				if (onPage) rememberPasskeyPage(server, since ?? Date.now());
+				else forgetPasskeyPage(server);
+			}
 			// What the account is called from here on, for the form and the next visit.
+			const kept = name ?? client.snapshot().you?.name;
+			if (kept) {
+				displayName = kept;
+				saveDisplayName(kept);
+			}
+			early?.close();
+			finish();
+		} catch (cause) {
+			// A window opened for a page this sign-in didn't go to.
+			early?.close();
+			// Still the guest it was: it keeps its name.
+			if (action === 'login' && displayName.trim()) client.setDisplayName(displayName);
+			const offered = cause instanceof PasskeyPageOffered ? cause : undefined;
+			const browser = offered ? offered.cause : cause;
+			const refused = isWebAuthnError(browser, 'NotAllowedError');
+			if (followUp && refused) notice = 'Connected. Tap again to continue with your passkey.';
+			// The ceremony here failed, whoever ran it: the server's page may do what this page can't (find an older passkey, say).
+			else if (offered) {
+				pageOffer = { needed: offered.needed, url: client.url };
+				const host = new URL(offered.needed.external.url).host;
+				// The server refused the passkey (\`denied\`; a browser's DOMException has a small legacy \`code\` too): its own words, then the page.
+				notice = (offered.cause as { code?: unknown } | undefined)?.code === -32001 ? refusedTryOn(passkeyMessage(offered.cause), host) : tryPasskeyOn(host, action);
+			}
+			// Most likely no passkey for this server on this device: point to Create account, where there is one.
+			else if (refused && action === 'login' && passkeyChoice(use)) error = CANCELLED_TRY_CREATE;
+			else error = passkeyMessage(cause);
+		}
+	}
+
+	/** Continues on the server's sign-in page, offered after a ceremony here failed. */
+	async function passkeyOnServerPage(): Promise<void> {
+		const needed = pageOffer?.needed;
+		if (!needed || !continuesOnPage) return;
+		const server = pageOffer!.url;
+		error = '';
+		notice = '';
+		pageOffer = undefined;
+		const name = needed.action === 'register' ? displayName.trim() || undefined : undefined;
+		if (needed.action === 'login') client.setDisplayName('');
+		try {
+			await passkeyPage(needed, name);
+			if (needed.action === 'login') rememberPasskeyPage(server, Date.now());
 			const kept = name ?? client.snapshot().you?.name;
 			if (kept) {
 				displayName = kept;
@@ -552,14 +721,48 @@
 			}
 			finish();
 		} catch (cause) {
-			// Still the guest it was: it keeps its name.
-			if (action === 'login' && displayName.trim()) client.setDisplayName(displayName);
-			const refused = cause instanceof DOMException && cause.name === 'NotAllowedError';
-			if (followUp && refused) notice = 'Connected. Tap again to continue with your passkey.';
-			// Most likely no passkey for this server on this device: point to Create account, where there is one.
-			else if (refused && action === 'login' && passkeyChoice(use)) error = CANCELLED_TRY_CREATE;
-			else error = passkeyMessage(cause);
+			if (needed.action === 'login' && displayName.trim()) client.setDisplayName(displayName);
+			error = passkeyMessage(cause);
 		}
+	}
+
+	/**
+	 * The passkey ceremony on the server's passkey page, in a window (or this
+	 * tab, where the browser blocks one), finished on this connection with the
+	 * code it sends back.
+	 */
+	async function passkeyPage(needed: PasskeyPageNeeded, name: string | undefined, opened?: Window | null): Promise<void> {
+		const abort = new AbortController();
+		pageAbort = abort;
+		codeBusy = true;
+		notice = '';
+		try {
+			// Opened before what runs the page loads, while a browser may still allow it (or already, from the tap).
+			const popup = opened === undefined ? openSignInWindow() : opened;
+			try {
+				const { inSignInWindow, passkeyOnPage } = await import('$lib/ui/sign-in-page');
+				await inSignInWindow(popup, abort.signal, (popup, signal, hooks) => passkeyOnPage(client, needed, { popup, ...(name ? { name } : {}), signal, ...hooks }), offerAgain);
+			} catch (cause) {
+				popup?.close();
+				throw cause;
+			}
+		} catch (cause) {
+			throw new Error(abort.signal.aborted ? 'Cancelled.' : signInPageError(cause, 'Unable to use passkey'));
+		} finally {
+			if (pageAbort === abort) pageAbort = undefined;
+			codeBusy = false;
+		}
+	}
+
+	/** A choice in the form: a scheme, or one of the ways the server's `external` goes (`external:<id>`). */
+	function pick(candidate: string): void {
+		if (candidate.startsWith(EXTERNAL_OPTION_PREFIX)) {
+			wayPicked = candidate.slice(EXTERNAL_OPTION_PREFIX.length);
+			scheme = 'external';
+		} else {
+			scheme = candidate as Scheme;
+		}
+		schemeFor = normalizedInput;
 	}
 
 	async function signOut(): Promise<void> {
@@ -580,17 +783,17 @@
 </script>
 
 <!-- The header, told the server it shows once it has answered, and how to go back to choosing one. -->
-{#snippet top()}{@render header?.({ server: step === 'sign-in' ? known : undefined, address: normalizedInput, onchange: step === 'sign-in' ? change : undefined })}{/snippet}
+{#snippet top()}{@render header?.({ server: step === 'sign-in' ? known : undefined, address: normalizedInput, onchange: step === 'sign-in' ? change : undefined, returning: signedInBefore })}{/snippet}
 
 <!-- The design system's SignInForm draws the panel; this runs it. -->
 <SignInForm
 	label="Sign in" phase={view.phase} onsubmit={submit}
-	header={top} {schemes} {lastUsed} fields={step === 'sign-in' && !unusable} scheme={chosen} onscheme={(candidate) => { scheme = candidate as Scheme; schemeFor = normalizedInput; }}
-	passkeyChoice={chosen === 'webauthn' && passkeyChoice(use) && !(here && registered)} passkeyMode={passkeyChosen} onpasskeymode={(value) => { passkeyChosen = value; error = ''; notice = ''; }} passkeyNudge={error === CANCELLED_TRY_CREATE ? 'register' : undefined}
-	bind:token bind:email bind:code bind:name={() => (chosen === 'token' ? tokenName : displayName), (value) => (chosen === 'token' ? (tokenName = value) : (displayName = value))} askName={!passkeyLogin && !reader}
+	header={top} schemes={shown.schemes} names={shown.names} fields={step === 'sign-in' && !unusable} scheme={shownScheme} onscheme={pick}
+	passkeyChoice={chosen === 'webauthn' && passkeyChoice(use) && !(here && registered)} passkeyMode={passkeyChosen} onpasskeymode={(value) => { passkeyChosen = value; error = ''; notice = ''; pageOffer = undefined; }} passkeyNudge={error === CANCELLED_TRY_CREATE || (continuesOnPage && pageOffer?.needed.action === 'login') ? 'register' : undefined}
+	bind:token bind:email bind:code bind:name={() => (chosen === 'token' ? tokenName : displayName), (value) => (chosen === 'token' ? (tokenName = value) : (displayName = value))} askName={!passkeyLogin && !externalChosen && !reader}
 	sent={codeSentTo} onrestart={() => { codeSent = undefined; code = ''; error = ''; client.cancelSignInCode(); }}
-	hint={view.phase === 'ready' && notice ? notice : hint} hintStatus={view.phase === 'ready'} error={errorText} {busy}
-	submit={view.primary.label} submitTestid={view.primary.action}
-	tokenTestid="connect-token-input" emailTestid="connect-email-input" codeTestid="connect-code-input" nameTestid="connect-name-input" passkeyChoiceTestid="passkey-choice" pageLinkTestid="external-page-link"
-	secondary={joinedAsGuest && view.phase === 'ready' ? { label: 'Stay a guest', onclick: finish } : canCancel ? { label: 'Cancel', onclick: () => { client.cancelPasskeyPrompt(); greetings.cancel(); oncancel(); } } : undefined}
+	hint={shownNotice || (quietPasskeyHint && !warnsUnencrypted ? '' : hint)} hintTone={(continuesOnPage && shownNotice) || (!shownNotice && warnsUnencrypted) ? 'warn' : undefined} error={errorText} {busy} submitWhileBusy={Boolean(pageAgain)}
+	submit={pageAgain ? 'Try again' : continuesOnPage ? `Continue on ${pageHost} ↗` : opensTab ? 'Connect' : view.primary.label} submitNewTab={!pageAgain && opensTab} submitElsewhere={pageAgain ? undefined : continuesOnPage ? `Continue on ${pageHost}, on the server’s sign-in page` : undefined} submitTestid={pageAgain ? 'sign-in-again' : opensTab ? 'connect-new-tab' : view.primary.action}
+	tokenTestid="connect-token-input" emailTestid="connect-email-input" codeTestid="connect-code-input" nameTestid="connect-name-input" passkeyChoiceTestid="passkey-choice"
+	secondary={continuesOnPage ? { label: 'Cancel', onclick: () => { pageOffer = undefined; notice = ''; } } : joinedAsGuest && view.phase === 'ready' ? { label: 'Stay a guest', onclick: finish } : canCancel ? { label: 'Cancel', onclick: () => { client.cancelPasskeyPrompt(); pageAbort?.abort(); greetings.cancel(); oncancel(); } } : codeBusy && pageAbort ? { label: 'Cancel', onclick: () => pageAbort?.abort() } : undefined}
 />

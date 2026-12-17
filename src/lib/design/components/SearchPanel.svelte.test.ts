@@ -64,6 +64,18 @@ describe('SearchPanel', () => {
 		expect(state.open).toBe(false);
 	});
 
+	it('leaves Enter and the arrows to an input method while it composes, as Safari after compositionend too', () => {
+		const { state, field, list } = render({ query: 'でぷろい', results: [result('2', 'deploy'), result('1', 'deploys')] });
+		const first = list.querySelector('[role="option"]')!.id;
+		expect(dom.press(field, 'ArrowDown', { isComposing: true })).toBe(true);
+		expect(dom.press(field, 'Enter', { isComposing: true })).toBe(true);
+		expect(dom.press(field, 'Enter', { keyCode: 229 })).toBe(true);
+		flushSync();
+		expect(state.onpick).not.toHaveBeenCalled();
+		expect(state.open).toBe(true);
+		expect(field.getAttribute('aria-activedescendant')).toBe(first);
+	});
+
 	it('says when only the newest are listed', () => {
 		render({ query: 'the', results: [result('1', 'the')], more: true });
 		expect(queryByText('Only the newest are listed. Add words to narrow it down.')).not.toBeNull();
@@ -101,7 +113,7 @@ describe('SearchPanel', () => {
 		expect(thread.textContent).toContain('in Engineering');
 		expect(thread.querySelector('[aria-label="2 unread replies"]')).not.toBeNull();
 		expect(room.querySelector('[aria-label="Room"]')).not.toBeNull();
-		expect(room.querySelector('[aria-label="Private"]')).not.toBeNull();
+		expect(room.querySelector('[aria-label="Private room"]')).not.toBeNull();
 		expect(room.textContent).toContain('14 members · active 3w ago');
 		// No buttons in an option, and nothing the interop suite finds rooms by.
 		expect(list.querySelector('button, [data-room], [data-thread], [data-join]')).toBeNull();
@@ -117,7 +129,7 @@ describe('SearchPanel', () => {
 
 	it('switches between its modes, and after its results says more, with a button that keeps the keyboard in the field', () => {
 		const onclick = vi.fn();
-		const { state, field } = render({ modes: [{ id: 'rooms', label: 'Rooms and threads', keys: 'Ctrl K', shortcut: 'Control+K' }, { id: 'messages', label: 'Messages', keys: 'Ctrl F', shortcut: 'Control+F' }], mode: 'messages', foot: { note: 'Older messages are on the server.', label: 'Load More from Server', onclick } });
+		const { state, field } = render({ modes: [{ id: 'rooms', label: 'Rooms and threads', keys: 'Ctrl K', shortcut: 'Control+K' }, { id: 'messages', label: 'Messages', keys: 'Ctrl Alt /', shortcut: 'Control+Alt+/' }], mode: 'messages', foot: { note: 'Older messages are on the server.', label: 'Load More from Server', onclick } });
 		const toggle = (name: RegExp) => [...document.querySelectorAll<HTMLButtonElement>('[aria-pressed]')].find((button) => name.test(button.textContent ?? ''))!;
 		expect(toggle(/Messages/).getAttribute('aria-pressed')).toBe('true');
 		expect(toggle(/Rooms/).getAttribute('aria-pressed')).toBe('false');

@@ -25,7 +25,7 @@ function notice(from: string, text: string): Notice {
 describe('NoticeLine', () => {
 	it('offers the QR code of a sign-in link in a notice only for you, and shows it, with its warning, only once asked', async () => {
 		await signInQrDialog.load();
-		dom.render(NoticeLine, { notice: notice('~private', INVITE_DEVICE), onopenroom: () => {} });
+		dom.render(NoticeLine, { notice: notice('~private', INVITE_DEVICE), onopenroom: () => {}, ondismiss: () => {} });
 		expect(document.querySelector('svg.ap-qr')).toBeNull();
 		byText('Show QR code').click();
 		flushSync();
@@ -40,8 +40,8 @@ describe('NoticeLine', () => {
 	});
 
 	it('offers none in a notice to the room, nor for a link that carries no token', () => {
-		dom.render(NoticeLine, { notice: notice('~room', INVITE_DEVICE), onopenroom: () => {} });
-		dom.render(NoticeLine, { notice: notice('~private', '```\ncode\n```\n\n<https://link.apron.chat/#server=wss://server.apron.chat/&room=general>'), onopenroom: () => {} });
+		dom.render(NoticeLine, { notice: notice('~room', INVITE_DEVICE), onopenroom: () => {}, ondismiss: () => {} });
+		dom.render(NoticeLine, { notice: notice('~private', '```\ncode\n```\n\n<https://link.apron.chat/#server=wss://server.apron.chat/&room=general>'), onopenroom: () => {}, ondismiss: () => {} });
 		expect(queryByText('Show QR code')).toBeNull();
 	});
 });

@@ -12,7 +12,6 @@ import JumpBar from './JumpBar.svelte';
 import MemberList from './MemberList.svelte';
 import MentionPicker from './MentionPicker.svelte';
 import MenuButton from './MenuButton.svelte';
-import MessageEditor from './MessageEditor.svelte';
 import Nudge from './Nudge.svelte';
 import Popover from './Popover.svelte';
 import ProfileCard from './ProfileCard.svelte';
@@ -30,6 +29,7 @@ import SignInForm from './SignInForm.svelte';
 import StatusBanner from './StatusBanner.svelte';
 import SystemLine from './SystemLine.svelte';
 import TerminalViewer from './TerminalViewer.svelte';
+import DocViewer from './DocViewer.svelte';
 import ThreadItem from './ThreadItem.svelte';
 import ThreadList from './ThreadList.svelte';
 import ThreadMarker from './ThreadMarker.svelte';
@@ -41,7 +41,7 @@ import { byLabel, byText } from '$lib/test/queries';
 beforeEach(() => {
 	// Popovers bind their height.
 	dom.stubResizeObserver();
-	// The TerminalViewer opens its <dialog>.
+	// The TerminalViewer and DocViewer open their <dialog>.
 	dom.stubDialog();
 });
 
@@ -74,14 +74,14 @@ const rows: Row[] = [
 		reply: { name: 'Ada', text: 'hi' }, attachments: dom.html('<div>tile</div>'), previews: [{ kind: 'link', url: 'https://a.test/1' }],
 		replyTestid: 'reply', attachmentsTestid: 'files', previewsTestid: 'previews', fileInputTestid: 'file-input', commandTestid: 'command', emojiTestid: 'emoji', sendTestid: 'send'
 	}, {
-		reply: () => dom.byRole('status', /^Replying to Ada/), files: () => labelled('Files to send'), previews: () => labelled('Link previews to send'),
-		'file-input': () => document.querySelector('input[type="file"]')!, command: () => byText('Command'), emoji: () => dom.button('Insert emoji'), send: () => dom.button('Run command')
+		reply: () => dom.byRole('status', /^Replying to/), files: () => labelled('Files to send'), previews: () => labelled('Link previews to send'),
+		'file-input': () => document.querySelector('input[type="file"]')!, command: () => around('Command'), emoji: () => dom.button('Insert emoji'), send: () => dom.button('Run command')
 	}],
 	['MemberList', MemberList, {
-		room: 'General', count: 5, sections: [{ key: 'online', label: 'Online', people: [{ user_id: 'ada', status: 'online' }, { user_id: 'bo', status: 'online' }] }],
+		room: 'General', count: 5, sections: [{ key: 'online', label: 'Online', people: [{ user_id: 'ada', status: 'online' }, { user_id: 'bo', status: 'online' }] }, { key: 'offline', label: 'Offline', people: [{ user_id: 'cy', status: 'offline' }] }],
 		countTestid: 'count', bodyTestid: 'body', truncatedTestid: 'truncated'
 	}, {
-		count: () => byText('5'), truncated: () => byText('Showing 2 of 5: the most recently active'), body: () => labelled('Online in General').closest('section')!.parentElement!
+		count: () => byText('5'), truncated: () => document.querySelector<HTMLElement>('[title="The server lists only the most recently active"]')!, body: () => labelled('Online in General').closest('section')!.parentElement!
 	}],
 	['MenuButton', MenuButton, {
 		label: 'Room actions', icon: dom.html('<svg aria-hidden="true"></svg>'), buttonTestid: 'actions', choices: [{ value: 'edit', label: 'Edit room', testid: 'edit' }, { value: 'leave', label: 'Leave room' }], onselect: vi.fn()
@@ -145,9 +145,6 @@ const rows: Row[] = [
 		email: () => byLabel('Email'), code: () => byLabel('Code'), name: () => byLabel('Display name'), submit: () => dom.button('Connect')
 	}],
 	['SignInForm, token', SignInForm, { schemes: ['token'], scheme: 'token', submit: 'Connect', tokenTestid: 'token', emailTestid: 'email' }, { token: () => byLabel('Token') }],
-	['SignInForm, external', SignInForm, { schemes: ['external'], scheme: 'external', submit: 'Connect', sent: { scheme: 'external', page: 'https://sso.example/' }, pageLinkTestid: 'page', codeTestid: 'code' }, {
-		page: () => dom.byRole('link', 'Open the sign-in page'), code: () => byLabel('Code')
-	}],
 	['SignInForm, passkey', SignInForm, { schemes: ['webauthn'], scheme: 'webauthn', submit: 'Continue', passkeyChoice: true, passkeyChoiceTestid: 'passkey' }, {
 		passkey: () => dom.byRole('radiogroup', 'Passkey'), 'passkey-login': () => dom.byRole('radio', /^Sign in/), 'passkey-register': () => dom.byRole('radio', /^Create account/)
 	}],
@@ -162,6 +159,7 @@ const rows: Row[] = [
 	['FoldPill', FoldPill, { label: 'Show all threads in general', testid: 'pill' }, { pill: () => dom.button('Show all threads in general') }],
 	['StatusBanner', StatusBanner, { state: 'offline', textTestid: 'text' }, { text: () => byText('Offline') }],
 	['JumpBar', JumpBar, { count: 3, onjump: vi.fn(), buttonTestid: 'jump' }, { jump: () => dom.button('3 new messages, jump to latest') }],
+	['JumpBar, mentions', JumpBar, { count: 3, mentions: 2, onjump: vi.fn(), buttonTestid: 'jump' }, { jump: () => dom.button('Jump to mention') }],
 	['AttachmentTile, renamable', AttachmentTile, { name: 'a.png', onrename: vi.fn(), labelTestid: 'label' }, { label: () => dom.button('Rename a.png') }],
 	['AttachmentTile', AttachmentTile, { name: 'a.png', labelTestid: 'label' }, { label: () => around('a.png') }],
 	// A root's own test id, where the app gives one.
@@ -169,13 +167,13 @@ const rows: Row[] = [
 	['EmojiPopover', EmojiPopover, { testid: 'picker' }, { picker: () => dom.byRole('dialog', 'Emoji picker') }],
 	['EmbedTerminal', EmbedTerminal, { kind: 'terminal', text: 'ok', testid: 'terminal' }, { terminal: () => document.querySelector('.ap-embed-terminal')! }],
 	['TerminalViewer', TerminalViewer, { open: true, text: 'ok', testid: 'viewer' }, { viewer: () => dom.byRole('dialog') }],
+	['DocViewer', DocViewer, { open: true, title: 'notes.md', status: 'Loading…', testid: 'viewer' }, { viewer: () => dom.byRole('dialog') }],
 	['SystemLine', SystemLine, { text: 'Ada joined', testid: 'line' }, { line: () => around('Ada joined') }],
 	['TimelineDivider', TimelineDivider, { kind: 'new', testid: 'divider' }, { divider: () => dom.byRole('separator', 'New') }],
 	['FloatingDay', FloatingDay, { label: 'Today', testid: 'day' }, { day: () => around('Today') }],
 	['UnreadCount', UnreadCount, { unread: 2, mentions: 0, testid: 'count' }, { count: () => labelled('2 unread messages') }],
 	['Attachments', Attachments, { files: [{ name: 'a.png' }], testid: 'files' }, { files: () => labelled('Files to send') }],
 	['MentionPicker', MentionPicker, { people: [{ user_id: 'ada' }], testid: 'picker' }, { picker: () => dom.byRole('listbox', 'Mention someone') }],
-	['MessageEditor', MessageEditor, { value: 'hi', testid: 'editor' }, { editor: () => byLabel('Edit message').parentElement! }],
 	['Nudge', Nudge, { title: 'Get notified?', testid: 'nudge' }, { nudge: () => dom.byRole('dialog', 'Get notified?') }]
 ];
 

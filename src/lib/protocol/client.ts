@@ -1,9 +1,12 @@
 import { describeError, isCancelled, type PasskeyStage } from './passkey-notes';
 import { startupMark } from '../startup-marks';
 import { requestPasskey, signalPasskeyLabel } from './webauthn';
-import { writeEmbed } from './embeds';
-import { SignInConnection, type RpcFailure } from './signin-connection';
-import { PROPOSAL_KEPT_MS, findProposal, forgetProposal, newProposalState, rememberProposal, signInPageUrl, type ProposalScheme } from './proposals';
+import { uploadEmbeds, writeEmbed } from './embeds';
+import { PROPOSAL_MS, SignInConnection, type RpcFailure } from './signin-connection';
+import { PROPOSAL_KEPT_MS, findProposal, forgetProposal, newProposalState, rememberProposal, type ProposalScheme } from './proposals';
+import { parseExternal, type CodeRedemption, type External } from './external';
+import { ceremonyRpId, PasskeyPageNeeded, PasskeyPageOffered, passkeyRoute, passkeysOnlyFirstParty, usesPage } from './passkey-route';
+import { isWebAuthnError } from './webauthn-error';
 import {
 	ProtocolStore,
 	compareLogIds,
@@ -12,7 +15,8 @@ import {
 	type DecodedRecords,
 	type ReactionSummary,
 	type StoreChange,
-	type StoredRecords
+	type StoredRecords,
+	type TimelineState
 } from './reducer';
 import {
 	isJsonObject,
@@ -54,10 +58,12 @@ import {
 	type MessagePatch,
 	type MessageResult,
 	type LimitScope,
+	type FetchedPage,
 	type LimitWait,
 	type Notice,
 	type OperationHandle,
 	type PushRegistration,
+	type PushStatus,
 	type RestoredState,
 	type RoomListing,
 	type RoomPatch,
@@ -84,6 +90,7 @@ import {
 	PASSKEY_IDLE_WAIT_MS,
 	REQUEST_TIMEOUT_MS,
 	RequestTimeout,
+	ConnectionLost,
 	RETRY_AFTER_MAX_MS,
 	ROOM_LIST_REUSE_MS,
 	THREAD_PAGE_SIZE,
@@ -134,9 +141,11 @@ import {
 	type PendingSave,
 	type RoomState,
 	type TypingState,
-	type ValidHistoryResponse
+	type ValidHistoryResponse,
+	UNENCRYPTED_WARNING,
+	refusedUnencrypted
 } from './client-internals';
-import { capabilitiesOf, parseServerParams, peopleTitle, PRIVATE_ROOM, sameRoomSnapshot, serverAddress, serverSettings, yourPermissions } from './client-views';
+import { capabilitiesOf, parseServerParams, peopleTitle, PRIVATE_ROOM, pushRegisterParams, pushStatusOf, sameRoomSnapshot, serverAddress, serverSettings, yourPermissions } from './client-views';
 import { reactionKey } from './custom-emoji';
 import { HistoryQueue } from './history-queue';
 import { toggleTask } from './task-list';
@@ -144,7 +153,7 @@ import { Transport } from './transport';
 
 export * from './client-types';
 export type { ReactionSummary, RoomRename, StoreChange, StoredRecords, TimelineState } from './reducer';
-export { editableTitle, IDLE_RETRY_MS, recoveryBufferFits, reconnectDelay, UNSUPPORTED } from './client-internals';
+export { ConnectionLost, editableTitle, IDLE_RETRY_MS, recoveryBufferFits, reconnectDelay, UNENCRYPTED_WARNING, UNSUPPORTED } from './client-internals';
 export type { MediaLimit, MediaTypes, Permissions, ServerLook, ServerMedia } from './client-views';
 export {
 	bioOf,
@@ -172,6 +181,7 @@ export {
 	timelineMessages,
 	topLevelRooms,
 	userIn,
+	webPushConfig,
 	webPushKey,
 	yourPermissions
 } from './client-views';
@@ -186,7 +196,7 @@ function addressOf(url: string): string {
 }
 
 /**
- * A browser-only Apron protocol v10 session; instantiate one per mounted UI.
+ * A browser-only Apron protocol v11 session; instantiate one per mounted UI.
  *
  * State model: one store of room records, message snapshots, reaction sets,
  * and memberships shared by every room (PROTOCOL.md §2), projected per visible
@@ -200,6 +210,9 @@ function addressOf(url: string): string {
  * arrives as the notifications the request caused, which the server sends
  * before the reply (§1), though nothing here depends on that order.
  */
+/** How long a written image goes on showing from this device (`UploadState.preview`): until the server's copy comes, as a rule. */
+const WRITTEN_PREVIEW_MS = 30_000;
+
 export class ChatClient {
 	private readonly listeners = new Set<(snapshot: ClientSnapshot) => void>();
 	private readonly store = new ProtocolStore();
@@ -305,6 +318,11 @@ export class ChatClient {
 	private pushOffSent = false;
 	/** Why the server refused the last `push_register`, until one succeeds. */
 	private pushError: string | undefined;
+	/**
+	 * The latest `push_register` result's `state` and `reason` (§4.9.1), for the account `user` and the
+	 * registration's `url`: one object while it holds, so a snapshot that carries it again is the same.
+	 */
+	private pushStatus: { user: string; url: string; status: PushStatus } | undefined;
 	/** Ends the earliest room pause, then the next. */
 	private roomMuteTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The `room_id` of the server's default room once known (without capability `rooms`). */
@@ -326,6 +344,8 @@ export class ChatClient {
 	private preparing: Promise<void> | undefined;
 	/** Whose kept state `restore` took, until the next sign-in says whether it is theirs. */
 	private restoredUserId: string | undefined;
+	/** How many times `restore` has brought in what this device kept (`ClientSnapshot.keptRestores`). */
+	private keptRestores = 0;
 	/**
 	 * The joined rooms kept from the last connection were its whole joined set
 	 * (its `room_list` arrived): a reconnect as the same identity may then list
@@ -399,27 +419,29 @@ export class ChatClient {
 	/** A tap started a passkey ceremony, which is waiting for its turn (`readyToSignIn`): busy from the tap on. */
 	private passkeyStarting?: AbortController;
 	/**
-	 * A sign-in proposal (§4.11) waiting for its code, on a connection of its
-	 * own that is not signed in (see `requestEmailCode`, `proposeExternal`).
+	 * An email sign-in proposal (§4.11) waiting for its code, on a connection
+	 * of its own that is not signed in (see `requestEmailCode`), or, once that
+	 * closed, until a code opens another (`signInWithCode`).
 	 */
 	private signInProposal?: SignInProposal;
-	/** Every sign-in connection still open (a proposal's, a link's), to close on `stop()`. */
+	/** Every sign-in connection still open (a proposal's, a link's, an external sign-in's), to close on `stop()`. */
 	private readonly signInConnections = new Set<SignInConnection>();
 	/** A sign-in approval has been sent and not answered. */
 	private approvalInFlight = false;
 	/**
-	 * A proposal to add to the signed-in account (§4.11), made on the
-	 * connection `connection` (a `connectionId`), which alone takes its code;
-	 * cleared when the connection signs in again or becomes another identity,
-	 * so nothing is recorded as added to an account other than `account`, the
-	 * one that proposed it.
+	 * A proposal to add to the signed-in account (§4.11), made on the server
+	 * `url`, whose code goes with its `state`, so that it works on a later
+	 * connection too (§4.11.2); cleared when the connection signs in again or
+	 * becomes another identity, so nothing is recorded as added to an account
+	 * other than `account`, the one that proposed it.
 	 */
-	private addition?: { scheme: ProposalScheme; state: string; account: string; connection: number };
+	private addition?: { scheme: ProposalScheme; state: string; account: string; url: string; connection: number };
 	/** `addWithCode` or `addWithLink` holds the sign-in guard: busy, but not with a passkey. */
 	private adding = false;
 	/**
 	 * How this browser signed in to the kept session, remembered with its
-	 * token: `email`, `external` and `link` (either, not known which) resume
+	 * token: `email`, `external` and `link` (an email link, from before links
+	 * said which) resume
 	 * with the token or else report the session signed out (never a passkey
 	 * prompt or a guest); `token` alone
 	 * (pasted, an invite, or a guest token) is the one way back in, worth
@@ -432,6 +454,18 @@ export class ChatClient {
 	private sessionToken?: string;
 	private passkeyRequired = false;
 	private registeredSession = false;
+	/**
+	 * Pauses asked for while not signed in (§4.5), by room (`''` for all of them): they show at once, and go to the
+	 * server at the next sign-in (`sendHeldMutes`), as the same request a connected page would have sent.
+	 */
+	private readonly heldMutes = new Map<string, number | boolean>();
+	/** What the server last said of each held pause's scope: put back if it refuses the held one. */
+	private readonly underHeldMutes = new Map<string, number | true | undefined>();
+	/**
+	 * The server frame of this server's last connection, kept through a drop (as `server` isn't): what is asked for
+	 * while away (a pause, a read cursor) goes by what it offered.
+	 */
+	private keptServer: ServerParams | undefined;
 	/**
 	 * A name to sign up with, for the pasted token it goes with: a sign-up
 	 * invite's `auth` names the account it creates, and the server may pick its
@@ -489,6 +523,7 @@ export class ChatClient {
 	) {
 		// A server is known by its normalized address (§1): its kept session too.
 		this.serverUrl = addressOf(serverUrl);
+		this.store.aliasSenders(this.userAliases);
 		this.historyStart = historyStart;
 		this.historyQueue = new HistoryQueue({
 			send: (params, allowBeforeAuth) => this.enqueueRequest('history', params, { visible: false, allowBeforeAuth }),
@@ -537,6 +572,8 @@ export class ChatClient {
 	/** Points the client at another server, with that server's kept session, without connecting. */
 	private switchServer(nextUrl: string): void {
 		this.serverUrl = nextUrl;
+		this.keptServer = undefined;
+		this.dropHeldMutes();
 		this.sessionToken = undefined;
 		this.passkeyRequired = false;
 		this.registeredSession = false;
@@ -548,6 +585,7 @@ export class ChatClient {
 		// A registration belongs to the server it was made for.
 		this.pushRegistration = undefined;
 		this.pushUser = undefined;
+		this.pushStatus = undefined;
 		this.pushUnregisters.clear();
 		this.resetSession('Server URL changed; pending requests were cancelled');
 		// After the reset, which forgets the old server's session: this server's own comes back.
@@ -605,6 +643,8 @@ export class ChatClient {
 	start(): void {
 		if (this.running) return;
 		this.run();
+		// With no network, connecting waits for it: what was kept goes in now, so the page reads it meanwhile.
+		if (globalThis.navigator?.onLine === false) this.prepareFresh();
 		this.transport.connect();
 	}
 
@@ -748,6 +788,7 @@ export class ChatClient {
 			...(this.mutedUntil !== undefined ? { mutedUntil: this.mutedUntil } : {}),
 			...(roomMutes.length ? { roomMutes: Object.fromEntries(roomMutes) } : {}),
 			...(this.pushError !== undefined ? { pushError: this.pushError } : {}),
+			...(this.pushStatus && this.pushStatus.user === this.you?.user_id && this.pushStatus.user === this.pushUser && this.pushStatus.url === this.pushRegistration?.url ? { pushStatus: this.pushStatus.status } : {}),
 			error: this.error,
 			server: this.server,
 			capabilities: capabilitiesOf(this.server),
@@ -785,7 +826,9 @@ export class ChatClient {
 					loaded: !history || (this.loadsOnOpen(room) ? this.threadLoaded(room) : room.checkpoint !== undefined),
 					loading: room.loading,
 					...(this.loadsOnOpen(room) && room.resumed ? { resumed: true as const } : {}),
-					...(this.hasOlderRecords(room) ? { olderAvailable: true } : {}),
+					...(this.hasOlderRecords(room) ? { olderAvailable: true, olderBefore: room.olderBefore ?? room.floor } : {}),
+					// Paged below the floor, from the device: only a room it keeps history of there can be.
+					...(room.localFrom !== undefined && room.olderBefore !== undefined && room.floor !== undefined && compareLogIds(room.olderBefore, room.floor) < 0 ? { localLoaded: true as const } : {}),
 					...(room.loadingOlder ? { loadingOlder: true } : {}),
 					...(this.readCursor(room.id) !== undefined ? { readMessageId: this.readCursor(room.id) } : {}),
 					...(record?.private === true ? this.readersOf(room.id) : {}),
@@ -820,6 +863,7 @@ export class ChatClient {
 			...(this.memberChangesUnsupported ? { memberChangesUnsupported: true } : {}),
 			...(this.directory ? { directory: this.directory.map((listing) => this.withJoined(listing)) } : {}),
 			...(this.keptListings.size ? { keptListings: [...this.keptListings] } : {}),
+			...(this.keptRestores ? { keptRestores: this.keptRestores } : {}),
 			threadDirectory: Object.fromEntries([...this.threadDirectory].map(([parent, listings]) => [parent, listings.map((listing) => this.withJoined(listing))])),
 			showReconnectDivider: this.showReconnectDivider,
 			retryAfterMs: this.retryAfterRemaining(),
@@ -838,7 +882,16 @@ export class ChatClient {
 	 * during a recovery.
 	 */
 	message(messageId: string): MessageRecord | undefined {
-		return this.store.message(messageId);
+		const record = this.store.message(messageId);
+		return record && this.store.shown(record);
+	}
+
+	/**
+	 * A message a timeline or `message` gives, as the server logged it: those show their sender's current `user_id`
+	 * (§3.3.3), where the record keeps the one that sent it.
+	 */
+	recorded(message: MessageRecord): MessageRecord {
+		return this.store.recorded(message);
 	}
 
 	/** The stored room record, visible or not. */
@@ -865,6 +918,16 @@ export class ChatClient {
 	 */
 	storedRecords(roomId?: string): StoredRecords {
 		return this.store.records(roomId);
+	}
+
+	/**
+	 * What this client holds of a room's messages, as a timeline, whether or not the room is listed now: kept from a
+	 * connection that went, or restored from this device (`restore`). Undefined when it holds none. For showing only,
+	 * where nothing else can (a thread not opened before the connection went): the live room's own replaces it.
+	 */
+	keptTimeline(roomId: string): TimelineState | undefined {
+		const timeline = this.store.timeline(roomId, this.you?.user_id ?? this.resumingUserId);
+		return timeline.order.length ? timeline : undefined;
 	}
 
 	/**
@@ -959,6 +1022,9 @@ export class ChatClient {
 		this.keptUserId = state.complete ? state.userId : undefined;
 		this.resumingUserId = state.userId;
 		this.restoredUserId = state.userId;
+		// What reads `keptTimeline` (a page that can't reach the server) reads it again: it has what was kept now.
+		this.keptRestores++;
+		this.emit();
 		return true;
 	}
 
@@ -987,7 +1053,8 @@ export class ChatClient {
 	ownReactions(messageId: string): string[] {
 		const intent = this.reactionIntents.get(messageId);
 		if (intent) return [...intent.emojis];
-		const you = this.you?.user_id;
+		// Through a drop too, as the identity resuming: the held timeline still shows them as yours.
+		const you = this.you?.user_id ?? this.resumingUserId;
 		return you === undefined ? [] : [...(this.store.reactionSet(messageId, you)?.emojis ?? [])];
 	}
 
@@ -1002,11 +1069,18 @@ export class ChatClient {
 	 * not set is applied as soon as the session is registered. Resolves with
 	 * the `me` request sent for the display name after authenticating, if
 	 * any, so callers can show what the server kept. Busy (`authBusy`) from
-	 * the call on, so a tap never goes unanswered.
+	 * the call on, so a tap never goes unanswered. With `offerPage`, a
+	 * ceremony here that fails on a server that also offered its passkey page
+	 * throws `PasskeyPageOffered`, for the caller to offer the page: when the
+	 * device's ceremony fails, or the server refuses the passkey it gave for a
+	 * sign-in (one the server doesn't know, such as one saved where saving it
+	 * on the server then failed); a sign-in's names the RP ID it tried
+	 * (`PasskeyPageNeeded.rpIdLast`). With `preferPage`, such a server's page is
+	 * used at once (`PasskeyPageNeeded`), as where it worked before.
 	 */
-	async usePasskey(action: 'register' | 'login', name?: string): Promise<OperationHandle | undefined> {
+	async usePasskey(action: 'register' | 'login', name?: string, choices: { offerPage?: boolean; preferPage?: boolean } = {}): Promise<OperationHandle | undefined> {
 		// Registering creates an account or adds to one (`signup`, §3.1); logging in signs in (`auth`).
-		if (action === 'login' ? !this.server?.auth.includes('webauthn') : !this.offers('webauthn')) throw new Error('This server does not support passkeys');
+		if (action === 'login' ? !this.server?.auth.includes('webauthn') : !this.offers('webauthn')) throw new Error('This server doesn’t support passkeys');
 		if (this.passkeyAbort || this.passkeyStarting) throw new Error('Already signing in; finish or cancel that first');
 		const requested = name?.trim() || undefined;
 		const controller = new AbortController();
@@ -1016,6 +1090,8 @@ export class ChatClient {
 		let stage: PasskeyStage = 'waiting';
 		let begun: PasskeyChallenge | undefined;
 		let credential: JsonObject | undefined;
+		// The server's passkey page, where it offered one besides this page's ceremony.
+		let page: PasskeyPageNeeded | undefined;
 		try {
 			await this.readyToSignIn(controller.signal);
 			// Cancelled, or the connection changed, while it waited.
@@ -1025,13 +1101,31 @@ export class ChatClient {
 			const connection = this.connectionId;
 			this.emit();
 			stage = 'begin';
-			begun = await this.passkeyBegin(action, requested);
+			const options = await this.passkeyRequest({ scheme: 'webauthn', action, step: 'begin', ...(requested && action === 'register' ? { name: requested } : {}) });
+			const route = passkeyRoute(options);
+			// A registration on a signed-in connection, a guest's included, adds to that account: only its connection takes the code.
+			const account = action === 'register' && this.authenticated ? this.you?.user_id : undefined;
+			if (route.kind === 'none') throw new Error(passkeysOnlyFirstParty(this.serverTitle()));
+			if (route.kind === 'page') throw new PasskeyPageNeeded(action, route.external, account);
+			if (route.external) page = new PasskeyPageNeeded(action, route.external, account);
+			// The page is where this worked before: straight there, without asking the device first.
+			if (choices.preferPage && page) throw page;
+			begun = { challengeId: route.challengeId, options, publicKey: route.publicKey };
 			stage = 'browser';
-			credential = await requestPasskey(action, begun.options, controller.signal, this.serverUrl, requested);
+			try {
+				credential = await requestPasskey(action, begun.options, controller.signal, this.serverUrl, requested);
+			} catch (cause) {
+				// This page can't use the RP ID (§4.10): the server's passkey page can, if it has one.
+				if (!usesPage(cause)) throw cause;
+				if (route.external) throw new PasskeyPageNeeded(action, route.external, account);
+				throw new Error(passkeysOnlyFirstParty(this.serverTitle()), { cause });
+			}
 			stage = 'finish';
-			if (controller.signal.aborted || connection !== this.connectionId) throw new Error('Connection changed; try again');
+			if (controller.signal.aborted || connection !== this.connectionId) throw new Error('The connection changed; try again');
 			return await this.passkeyFinish(action, begun, credential, controller, connection, requested);
 		} catch (cause) {
+			// Not a failure: the caller carries on at the server's passkey page.
+			if (cause instanceof PasskeyPageNeeded) throw cause;
 			// The diagnostics load only now: they decode what the browser handed back, which no ceremony that works needs.
 			const report = { action, stage, cause, server: this.serverUrl, requestedName: requested, publicKey: begun?.publicKey, credential };
 			void import('./passkey-diagnostics').then(({ logPasskeyFailure }) => logPasskeyFailure(report)).catch(() => {
@@ -1040,11 +1134,85 @@ export class ChatClient {
 				const line = `[apron] passkey ${action} failed during ${stage}: ${error.message}`;
 				(isCancelled(error, stage) ? console.info : console.warn)(line, { stage, error, server: report.server });
 			});
+			// The ceremony here failed, however the browser or a password manager said so (a dismissed or
+			// empty sheet, or any other error), or the server refused the passkey a sign-in gave: the
+			// server's page may work, so it's offered, not opened. Not when this page gave the ceremony up
+			// itself (Cancel, or the connection changed), nor when the server only asked to wait.
+			// Refused is `denied` (§1.1): not a malformed request, the server's own failure, or a wait (`RateLimitError`).
+			const refused = action === 'login' && (cause as { code?: unknown } | undefined)?.code === -32001 && !(cause instanceof RateLimitError);
+			if (choices.offerPage && page && !controller.signal.aborted && (stage === 'browser' || (stage === 'finish' && refused))) {
+				// A sign-in asked the device for its RP ID and got no credential the server takes (the sheet came back
+				// empty or closed, or the server refused the one it gave): the page is told which RP ID that was
+				// (`rp_id_last`, a hint, not in the protocol), so it can ask for that one last. Not when the device was
+				// never asked: a failure before the sheet, or one a password manager gave for its own reasons.
+				const asked = stage === 'finish' || isWebAuthnError(cause, 'NotAllowedError');
+				const rpIdLast = action === 'login' && begun && asked ? ceremonyRpId(action, begun.publicKey) : '';
+				throw new PasskeyPageOffered(rpIdLast ? new PasskeyPageNeeded(action, page.external, page.account, rpIdLast) : page, cause);
+			}
 			throw cause;
 		} finally {
 			if (this.passkeyStarting === controller) this.passkeyStarting = undefined;
 			if (this.passkeyAbort === controller) this.cancelPasskey();
 			this.emit();
+		}
+	}
+
+	/**
+	 * Finishes a passkey ceremony that ran on the server's passkey page
+	 * (`PasskeyPageNeeded`), with the code that came back: a `webauthn`
+	 * finish step with `code`, `code_verifier`, `redirect_uri` and
+	 * `client_id`, and the `action` of its begin, on this connection, which
+	 * the result then is as with `usePasskey`. `server` is the server it
+	 * began on, which this client must still be connected to; `account`, a
+	 * registration's signed-in account, which names it when the server
+	 * refuses the code on a connection signed in as someone else (an
+	 * addition's code works only there). `name` becomes the display name, as
+	 * with `usePasskey`.
+	 */
+	async finishPasskeyWithCode(
+		action: 'register' | 'login', redeem: CodeRedemption, options: { server: string; account?: string; name?: string }
+	): Promise<OperationHandle | undefined> {
+		if (options.server !== this.serverUrl) throw new Error('This page is connected to another server now, so that passkey sign-in can’t finish here. Try again.');
+		if (this.passkeyAbort || this.passkeyStarting) throw new Error('Already signing in; finish or cancel that first');
+		const name = options.name?.trim() || undefined;
+		const controller = new AbortController();
+		this.passkeyStarting = controller;
+		this.emit();
+		try {
+			await this.readyToSignIn(controller.signal);
+			controller.signal.throwIfAborted();
+			// A registration begun signed in, a guest's included, adds to that account (§4.10), whose connection alone
+			// takes the code. But a server may make a guest's registration a new account instead, whose code works on
+			// any connection: the code goes anyway, and the server decides.
+			const elsewhere = options.account !== undefined && (!this.authenticated || this.you?.user_id !== options.account);
+			this.claimCeremony(controller);
+			this.passkeyStarting = undefined;
+			const connection = this.connectionId;
+			this.emit();
+			let result: JsonObject;
+			try {
+				result = await this.passkeyRequest({ scheme: 'webauthn', action, step: 'finish', ...redeem });
+			} catch (cause) {
+				if (!elsewhere) throw cause;
+				throw new Error(`That passkey is for @${options.account}, which this page isn’t signed in as now. Sign in as @${options.account}, and add it again.`, { cause });
+			}
+			return this.passkeyFinished(action, result, controller, connection, name);
+		} finally {
+			if (this.passkeyStarting === controller) this.passkeyStarting = undefined;
+			if (this.passkeyAbort === controller) this.cancelPasskey();
+			this.emit();
+		}
+	}
+
+	/** The server's title, else its address as people read it, for what the client says about it. */
+	private serverTitle(): string {
+		const title = this.server?.title?.trim();
+		if (title) return title;
+		try {
+			const url = new URL(this.serverUrl);
+			return `${url.host}${url.pathname.replace(/\/+$/, '')}` || 'This server';
+		} catch {
+			return 'This server';
 		}
 	}
 
@@ -1069,7 +1237,8 @@ export class ChatClient {
 	 * proposal goes on a connection of its own that is not signed in, since one
 	 * on a signed-in connection (a guest's too) proposes adding the address
 	 * instead, and that connection stays open for `signInWithCode`: a short
-	 * code works only on the connection that proposed it. This connection, its
+	 * code works on the connection that proposed it, or with the proposal's
+	 * `state` on another, once that one closed (§4.11.2). This connection, its
 	 * rooms, identity and pending requests are left as they are meanwhile. It
 	 * resolves alike whether or not the address has an account. A newer
 	 * proposal replaces the last, whose connection closes; the server keeps
@@ -1082,62 +1251,81 @@ export class ChatClient {
 	}
 
 	/**
-	 * Proposes an external sign-in (§4.11.5) on the server at `url` (this
-	 * client's by default), on a connection of its own as `requestEmailCode`
-	 * does, and resolves with the server's page to open. With `returnUrl`
-	 * (this page), the page sends the user back there with a link (`returns`),
-	 * and the connection, which a link doesn't need, closes. A server that
-	 * refuses that `return_url` is asked again without one: its page then
-	 * shows a code, for `signInWithCode` on the connection kept open for it.
-	 */
-	async proposeExternal(returnUrl: string | undefined, url = this.serverUrl): Promise<{ page: string; returns: boolean }> {
-		const proposed = await this.proposeSignIn('external', url, returnUrl ? { return_url: returnUrl } : {});
-		return { page: proposed.page ?? '', returns: proposed.returns };
-	}
-
-	/**
 	 * A sign-in proposal (§4.11.1) on a connection of its own to `url`,
 	 * carrying a new `state` that is remembered first, with its server: a
 	 * link that comes back with it is known for this browser's own.
 	 */
-	private async proposeSignIn(scheme: ProposalScheme, url: string, params: JsonObject): Promise<{ page?: string; returns: boolean }> {
+	private async proposeSignIn(scheme: ProposalScheme, url: string, params: JsonObject): Promise<void> {
 		const unsupported = NOT_OFFERED[scheme];
 		if (url === this.serverUrl && this.server && !this.offers(scheme)) throw new Error(unsupported);
 		this.signInProposal?.connection.close(new Error('Superseded by another request'));
 		const connection = this.openSignInConnection(url);
 		const state = newProposalState();
 		const email = typeof params.email === 'string' ? params.email : undefined;
-		const proposal: SignInProposal = { connection, scheme, state, ...(email ? { email } : {}), proposed: false };
+		const expires = this.now() + PROPOSAL_MS;
+		const proposal: SignInProposal = { connection, scheme, url, state, ...(email ? { email } : {}), proposed: false, expires };
 		this.signInProposal = proposal;
-		connection.onClose = () => {
-			this.signInConnections.delete(connection);
-			if (this.signInProposal !== proposal) return;
-			this.signInProposal = undefined;
-			this.emit();
-		};
-		let proposed: { page?: string; returns: boolean };
+		connection.onClose = () => this.proposalConnectionClosed(proposal, connection);
 		try {
 			await connection.ready;
 			if (!connection.offers(scheme)) throw new Error(unsupported);
 			// Remembered before it goes out: its link may come back before its result does.
 			rememberProposal({ scheme, kind: 'sign-in', url, state, ...(email ? { email } : {}), expires: this.now() + PROPOSAL_KEPT_MS }, this.now());
-			proposed = await proposeWith(scheme, params, state, (request) => connection.auth(request));
+			await connection.auth({ scheme, ...params, state });
 		} catch (cause) {
-			// Not proposed, or not to be followed: forgotten, so failures don't crowd out a live proposal.
+			// Not proposed: forgotten, so failures don't crowd out a live proposal.
 			forgetProposal(state, this.now());
 			connection.close();
 			throw cause;
 		}
 		if (connection.closed) throw connection.closed;
-		if (proposed.returns) {
-			// The token comes back in a link, which works on any connection that is not signed in.
-			this.closeSignInConnection(connection);
-			return proposed;
-		}
-		if (proposed.page) proposal.page = proposed.page;
 		proposal.proposed = true;
+		// A connection open for the code closes by then itself; one opened for none is not there to.
+		setTimeout(() => {
+			if (this.signInProposal === proposal) this.cancelSignInCode();
+		}, Math.max(0, expires - this.now()));
 		this.emit();
-		return proposed;
+	}
+
+	/**
+	 * The connection `proposal` waited on closed (a drop, a server restart, or
+	 * its lifetime). Before the proposal was made, or once it has expired,
+	 * that ends it; otherwise it stays for its code, which goes with its
+	 * `state` on a fresh connection (`signInWithCode`).
+	 */
+	private proposalConnectionClosed(proposal: SignInProposal, connection: SignInConnection): void {
+		this.signInConnections.delete(connection);
+		if (this.signInProposal !== proposal || proposal.connection !== connection) return;
+		if (proposal.proposed && this.now() < proposal.expires) return;
+		this.signInProposal = undefined;
+		this.emit();
+	}
+
+	/**
+	 * A fresh connection to the proposal's server for its code, as the one
+	 * that proposed it closed: a short code works there with the proposal's
+	 * `state` (§4.11.2, §4.11.3). It is the proposal's connection from then
+	 * on, kept for a wrong code to be typed again.
+	 */
+	private reopenProposal(proposal: SignInProposal): Promise<SignInConnection> {
+		// A code typed again while one is opening waits for it.
+		proposal.reopening ??= this.openForProposal(proposal).finally(() => (proposal.reopening = undefined));
+		return proposal.reopening;
+	}
+
+	private async openForProposal(proposal: SignInProposal): Promise<SignInConnection> {
+		const connection = this.openSignInConnection(proposal.url);
+		proposal.connection = connection;
+		proposal.reopened = true;
+		connection.onClose = () => this.proposalConnectionClosed(proposal, connection);
+		try {
+			await connection.ready;
+			if (!connection.offers(proposal.scheme)) throw new Error(NOT_OFFERED[proposal.scheme]);
+		} catch (cause) {
+			connection.close();
+			throw cause;
+		}
+		return connection;
 	}
 
 	/**
@@ -1154,8 +1342,8 @@ export class ChatClient {
 		let connection: SignInConnection;
 		try {
 			connection = this.openSignInConnection(url);
-		} catch {
-			throw new Error(CANT_REACH);
+		} catch (cause) {
+			throw cause instanceof Error && cause.message === UNENCRYPTED_WARNING ? cause : new Error(CANT_REACH);
 		}
 		const abort = () => connection.close(new Error('Cancelled'));
 		signal?.addEventListener('abort', abort, { once: true });
@@ -1175,34 +1363,42 @@ export class ChatClient {
 		}
 	}
 
-	/** A connection of its own for an email or external sign-in, closed on `stop()` if still open. */
+	/** A connection of its own for an email or external sign-in, a link, or a greeting, closed on `stop()` if still open. */
 	private openSignInConnection(url: string): SignInConnection {
-		const connection = SignInConnection.open(this.webSocketFactory, url);
+		let connection: SignInConnection;
+		try {
+			connection = SignInConnection.open(this.webSocketFactory, url);
+		} catch (cause) {
+			throw refusedUnencrypted(cause) ? new Error(UNENCRYPTED_WARNING) : cause;
+		}
 		this.signInConnections.add(connection);
 		connection.onClose = () => this.signInConnections.delete(connection);
 		return connection;
 	}
 
 	/**
-	 * Signs in with the code for the open proposal (`requestEmailCode`, or
-	 * `proposeExternal` without a return, §4.11), approving it on the
-	 * connection that proposed it. That connection, now signed in, becomes
+	 * Signs in with the code for the open proposal (`requestEmailCode`,
+	 * §4.11), approving it with the proposal's `state` on the connection that
+	 * proposed it, or, once that closed, on a fresh one to the proposal's
+	 * server, where the `state` lets the code work (§4.11.2, §4.11.3). That
+	 * connection, now signed in, becomes
 	 * this client's connection, on the proposal's server; the identity the
 	 * result names replaces any before, and the bearer `token` in it resumes
 	 * the session on later connections (§3.2.1). `beforeSwitch` runs just
 	 * before, so a view held for the previous session can go first. A `name`
 	 * becomes the display name, and the `me` request sent for it is returned,
 	 * as with `usePasskey`. A wrong code leaves the proposal open to try
-	 * again, until the server gives up on it. Once that connection has closed
-	 * a code has nowhere to go (a short one works only there), though the
-	 * proposal's link still does.
+	 * again, until the server gives up on it.
 	 */
 	async signInWithCode(code: string, name?: string, beforeSwitch?: () => void): Promise<OperationHandle | undefined> {
 		const token = code.trim();
 		const proposal = this.signInProposal;
-		if (!token) throw new Error(proposal?.scheme === 'external' ? 'Enter the code from the sign-in page' : 'Enter the code from the email');
-		if (!proposal?.proposed || proposal.connection.closed) throw new Error('The request for this code is no longer open. Send a new code.');
-		return this.approveSignIn(proposal.connection, proposal.scheme, token, { name, beforeSwitch, retryable: true, state: proposal.state });
+		if (!token) throw new Error('Enter the code from the email');
+		if (!proposal?.proposed) throw new Error('The request for this code is no longer open. Send a new code.');
+		// Checked before a connection opens, and again (by approveSignIn) once it is ready.
+		this.checkApproval();
+		const connection = proposal.reopening || proposal.connection.closed ? await this.reopenProposal(proposal) : proposal.connection;
+		return this.approveSignIn(connection, { scheme: proposal.scheme, token, state: proposal.state }, { name, beforeSwitch, retryable: true, state: proposal.state, elsewhere: proposal.reopened });
 	}
 
 	/**
@@ -1210,13 +1406,15 @@ export class ChatClient {
 	 * `state` of a proposal this browser made, or one the viewer confirmed.
 	 * It is presented on a fresh connection to `url` (this client's server by
 	 * default) that is not signed in, which then becomes this client's
-	 * connection as with `signInWithCode`. The approval uses `scheme`, the
-	 * proposal's, or else a scheme that server offers: either works
-	 * (§4.11.3). How it signed in is recorded as the proposal's scheme, or
-	 * the only one the server offers; else as `link`, since the link doesn't
-	 * say which it was. On a server with neither, the token is a bearer token
-	 * of its own, such as an invite's (Appendix A.4), and goes as
-	 * `scheme: "token"`, like a pasted one. A refused link changes nothing here.
+	 * connection as with `signInWithCode`. A proposal's own link is approved
+	 * with `scheme`, the proposal's. A confirmed one, without the `state` of a
+	 * proposal here, may not be an emailed link at all, such as an invite's
+	 * (Appendix A.4): its token goes as `scheme: "token"` (§4.11.2), which a
+	 * server that offers email or `token` takes (§4.11.3). How it signed in is
+	 * recorded as the proposal's scheme, or the only one the server offers;
+	 * else as `link`, since the link doesn't say which it was; on a server
+	 * with neither, as `token`, like a pasted one. A refused link changes
+	 * nothing here.
 	 */
 	async signInWithLink(
 		token: string, url = this.serverUrl, options: { scheme?: ProposalScheme; state?: string; beforeSwitch?: () => void } = {}
@@ -1231,19 +1429,77 @@ export class ChatClient {
 		try {
 			await connection.ready;
 			const offered = PROPOSAL_SCHEMES.filter((candidate) => connection.offers(candidate));
-			if (offered.length) {
-				scheme = options.scheme && offered.includes(options.scheme) ? options.scheme : offered[0];
-				method = options.scheme ?? linkMethod(offered);
-			} else if (!options.scheme && connection.offers('token')) {
-				scheme = method = 'token';
+			if (options.scheme && offered.length) {
+				scheme = offered.includes(options.scheme) ? options.scheme : offered[0];
+				method = options.scheme;
+			} else if (!options.scheme && (offered.length || connection.offers('token'))) {
+				// Asked about, not this browser's own: presented as a token (§4.11.2).
+				scheme = 'token';
+				method = offered.length ? linkMethod(offered) : 'token';
 			} else {
-				throw new Error('This server does not support sign-in links');
+				throw new Error('This server doesn’t support sign-in links');
 			}
 		} catch (cause) {
 			connection.close();
 			throw cause;
 		}
-		return this.approveSignIn(connection, scheme, secret, { beforeSwitch: options.beforeSwitch, retryable: false, state: options.state, method });
+		return this.approveSignIn(connection, { scheme, token: secret }, { beforeSwitch: options.beforeSwitch, retryable: false, state: options.state, method });
+	}
+
+	/**
+	 * Begins an external sign-in (§4.12.1) on the server at `url` (this
+	 * client's by default): an `external` request with neither `code` nor
+	 * `token`, on a connection of its own that closes once answered, since a
+	 * begin authenticates nothing and binds nothing to its connection.
+	 * Resolves with the page to send the user to, once it is one a client may
+	 * open (`parseExternal`). A server with the older, proposal-based
+	 * `external` answers with a top-level `url` instead, which this client
+	 * can't use: it says so, rather than that the server named no page.
+	 * `prefer` names one of the ways the server lists (`ext:auth_external`),
+	 * for its page to start at; sent only to a server that advertises them.
+	 */
+	async beginExternal(url = this.serverUrl, prefer?: string): Promise<External> {
+		if (url === this.serverUrl && this.server && !this.offers('external')) throw new Error(EXTERNAL_NOT_OFFERED);
+		const connection = this.openSignInConnection(url);
+		try {
+			await connection.ready;
+			if (!connection.offers('external')) throw new Error(EXTERNAL_NOT_OFFERED);
+			const capabilities = connection.server?.capabilities;
+			const wanted = prefer !== undefined && Array.isArray(capabilities) && capabilities.includes('ext:auth_external');
+			const result = await connection.auth({ scheme: 'external', ...(wanted ? { ext: { auth_external: { prefer } } } : {}) });
+			const external = parseExternal(result.external);
+			if (external) return external;
+			if (isJsonObject(result.external)) throw new Error('The server’s sign-in page isn’t a secure web address, so it wasn’t opened');
+			// A server from before OAuth sign-in takes this for an `external` proposal, and answers with a top-level `url`.
+			throw new Error(typeof result.url === 'string' ? EXTERNAL_TOO_OLD : 'The server gave no sign-in page to open');
+		} finally {
+			connection.close();
+		}
+	}
+
+	/**
+	 * Signs in with the code from an external sign-in page (§4.12.2):
+	 * `code`, `code_verifier`, `redirect_uri` and `client_id` go as an
+	 * `external` request on a fresh connection to `url` that is not signed
+	 * in, which then becomes this client's connection, as with
+	 * `signInWithCode`. The bearer `token` in the result resumes the session
+	 * on later connections (§3.2.1). A refused code changes nothing here.
+	 */
+	async signInWithExternalCode(
+		redeem: CodeRedemption, url = this.serverUrl, options: { name?: string; beforeSwitch?: () => void } = {}
+	): Promise<OperationHandle | undefined> {
+		this.checkApproval();
+		const connection = this.openSignInConnection(url);
+		try {
+			await connection.ready;
+			if (!connection.offers('external')) throw new Error(EXTERNAL_NOT_OFFERED);
+		} catch (cause) {
+			connection.close();
+			throw cause;
+		}
+		// Named on the server's page (§4.12) unless a name is asked for here: the name kept for a guest isn't applied to the account.
+		if (!options.name?.trim()) this.displayName = '';
+		return this.approveSignIn(connection, { scheme: 'external', ...redeem }, { ...options, retryable: false, method: 'external' });
 	}
 
 	/** Throws unless a sign-in approval may start now: the client runs (or was disconnected, which it starts), and none is in flight. */
@@ -1252,10 +1508,10 @@ export class ChatClient {
 		if (this.approvalInFlight) throw new Error('Already signing in; wait for it to finish');
 	}
 
-	/** Approves a sign-in on `connection` and carries on with it (see `signInWithCode`). */
+	/** Approves a sign-in with `params` (an `auth` request's) on `connection` and carries on with it (see `signInWithCode`). */
 	private async approveSignIn(
-		connection: SignInConnection, scheme: ProposalScheme | 'token', token: string,
-		options: { name?: string; beforeSwitch?: () => void; retryable: boolean; state?: string; method?: ProposalScheme | 'link' | 'token' }
+		connection: SignInConnection, params: JsonObject & { scheme: ProposalScheme | 'token' | 'external' },
+		options: { name?: string; beforeSwitch?: () => void; retryable: boolean; state?: string; method?: SignInMethod; elsewhere?: boolean }
 	): Promise<OperationHandle | undefined> {
 		try {
 			this.checkApproval();
@@ -1269,15 +1525,16 @@ export class ChatClient {
 		try {
 			let result: JsonObject;
 			try {
-				result = await connection.auth({ scheme, token });
+				result = await connection.auth(params);
 			} catch (cause) {
 				// A wrong code may be retyped on the same proposal; anything else ends it.
 				if (!options.retryable || (cause as RpcFailure).code !== -32001 || connection.closed) this.closeSignInConnection(connection);
-				throw cause;
+				// A code typed on another connection than the one that proposed it, which some servers refuse whatever its `state`.
+				throw options.elsewhere ? refusedElsewhere(cause) : cause;
 			}
 			if (!isIdentity(result.you)) {
 				this.closeSignInConnection(connection);
-				throw new Error('Server authentication response did not include an identity');
+				throw new Error('The server didn’t say who you signed in as');
 			}
 			// Disconnected at the viewer's asking, signing in connects again, on this connection.
 			if (!this.running && this.disconnected) this.run();
@@ -1285,14 +1542,14 @@ export class ChatClient {
 				this.closeSignInConnection(connection);
 				throw new Error('Connection stopped');
 			}
-			// Approval used the proposal up (§4.11.1).
+			// Approval used the proposal up (§4.11.1), by its code or its link.
 			if (options.state) forgetProposal(options.state, this.now());
-			if (this.signInProposal?.connection === connection) this.signInProposal = undefined;
+			if (this.signInProposal?.connection === connection || (options.state && this.signInProposal?.state === options.state)) this.signInProposal = undefined;
 			options.beforeSwitch?.();
 			if (options.name?.trim()) this.displayName = options.name.trim();
 			// A bearer token stays the one to resume with, unless the server sends another (§3.2.1).
-			if (scheme === 'token' && typeof result.token !== 'string') result = { ...result, token };
-			this.adoptSignedIn(connection, result, options.method ?? scheme);
+			if (params.scheme === 'token' && connection.offers('token') && typeof params.token === 'string' && typeof result.token !== 'string') result = { ...result, token: params.token };
+			this.adoptSignedIn(connection, result, options.method ?? params.scheme);
 			return this.authNameRequest;
 		} finally {
 			this.approvalInFlight = false;
@@ -1307,7 +1564,7 @@ export class ChatClient {
 	 * server if another, and the connection's `server` frame, the sign-in's
 	 * result, and the frames since are taken as if they had arrived here.
 	 */
-	private adoptSignedIn(connection: SignInConnection, result: JsonObject, method: ProposalScheme | 'link' | 'token'): void {
+	private adoptSignedIn(connection: SignInConnection, result: JsonObject, method: SignInMethod): void {
 		const { socket, server, frames } = connection.detach();
 		this.signInConnections.delete(connection);
 		if (connection.url !== this.serverUrl) this.switchServer(connection.url);
@@ -1362,51 +1619,70 @@ export class ChatClient {
 	}
 
 	/**
-	 * Proposes adding an external identity to the signed-in account
-	 * (§4.11.5), on this connection, and resolves with the server's page to
-	 * open. With `returnUrl` the page comes back with a link for
-	 * `addWithLink` (`returns`); a server that refuses it is asked again
-	 * without, and its page shows a code for `addWithCode`.
+	 * Begins adding an external identity to the signed-in account (§4.12.4):
+	 * an `external` begin on this connection, which is signed in, so that the
+	 * server's page knows which account it adds to (a server may send a page
+	 * for that account only). The page's code then goes to
+	 * `addExternalWithCode`. `prefer` names the way to add, as
+	 * `beginExternal`'s does.
 	 */
-	async proposeExternalToAdd(returnUrl?: string): Promise<{ page: string; returns: boolean }> {
+	async beginExternalAddition(prefer?: string): Promise<External> {
 		this.checkAddition('external');
-		const proposed = await this.proposeAddition('external', returnUrl ? { return_url: returnUrl } : {});
-		return { page: proposed.page ?? '', returns: proposed.returns };
+		const account = this.you!.user_id;
+		const wanted = prefer !== undefined && !!this.server?.capabilities?.includes('ext:auth_external');
+		const result = await this.enqueueRequest('auth', { scheme: 'external', ...(wanted ? { ext: { auth_external: { prefer } } } : {}) }, { visible: false, allowBeforeAuth: false }).promise as JsonObject;
+		if (this.you?.user_id !== account) throw new Error('The connection or account changed; try again');
+		const external = parseExternal(result.external);
+		if (external) return external;
+		if (isJsonObject(result.external)) throw new Error('The server’s sign-in page isn’t a secure web address, so it wasn’t opened');
+		throw new Error('The server gave no sign-in page to open');
+	}
+
+	/**
+	 * Adds an external identity to the signed-in account (§4.12.4) with the
+	 * code from the server's sign-in page: an `external` request with the
+	 * code, on this connection, which is signed in (guests included), so it
+	 * adds rather than signs in, and returns `you`. `account` is the account
+	 * that began it, which this connection must still be signed in as.
+	 */
+	async addExternalWithCode(redeem: CodeRedemption, account: string): Promise<void> {
+		this.checkAddition('external');
+		if (this.you?.user_id !== account) throw new Error(`That sign-in was for adding to @${account}, which this page isn’t signed in as now. Sign in as @${account}, and add it again.`);
+		await this.approveAddition({ scheme: 'external', ...redeem }, undefined, 'external');
 	}
 
 	/** Throws unless the signed-in account can add `scheme` here: a way to sign in (`auth`), not only to join. */
-	private checkAddition(scheme: ProposalScheme): void {
-		if (!this.server?.auth.includes(scheme)) throw new Error(scheme === 'email' ? 'This server does not sign in with email, so an address can’t be added' : 'This server does not sign in with an external page, so none can be added');
+	private checkAddition(scheme: ProposalScheme | 'external'): void {
+		if (!this.server?.auth.includes(scheme)) throw new Error(scheme === 'email' ? 'This server doesn’t support email sign-in, so an address can’t be added' : 'This server doesn’t support external sign-in, so none can be added');
 		if (!this.authenticated || !this.you) throw new Error('Sign in first');
 	}
 
 	/** An addition proposal (§4.11.1) on this connection, with a new `state` remembered for the account first. */
-	private async proposeAddition(scheme: ProposalScheme, params: JsonObject): Promise<{ page?: string; returns: boolean }> {
+	private async proposeAddition(scheme: ProposalScheme, params: JsonObject): Promise<void> {
 		const connection = this.connectionId;
 		const account = this.you!.user_id;
 		const state = newProposalState();
 		const email = typeof params.email === 'string' ? params.email : undefined;
 		rememberProposal({ scheme, kind: 'addition', url: this.serverUrl, state, account, ...(email ? { email } : {}), expires: this.now() + PROPOSAL_KEPT_MS }, this.now());
-		let proposed: { page?: string; returns: boolean };
 		try {
-			proposed = await proposeWith(scheme, params, state, (request) => this.enqueueRequest('auth', request, { visible: false, allowBeforeAuth: false }).promise);
+			await this.enqueueRequest('auth', { scheme, ...params, state }, { visible: false, allowBeforeAuth: false }).promise;
 		} catch (cause) {
 			// As for a sign-in: a failed proposal isn't kept to crowd out a live one.
 			forgetProposal(state, this.now());
 			throw cause;
 		}
 		// Proposed by another account than this connection is now: it isn't this one's to approve.
-		if (connection !== this.connectionId || this.you?.user_id !== account) throw new Error('The connection or account changed meanwhile; try again');
-		this.addition = { scheme, state, account, connection };
-		return proposed;
+		if (connection !== this.connectionId || this.you?.user_id !== account) throw new Error('The connection or account changed; try again');
+		this.addition = { scheme, state, account, url: this.serverUrl, connection };
 	}
 
 	/**
 	 * Adds to the signed-in account with the code for the addition proposed
-	 * here (`requestEmailCodeToAdd`, `proposeExternalToAdd`, §4.11.3), on the
-	 * connection that proposed it: a short code works only there. The result
-	 * is `{}`: the identity is unchanged, and the address or the external
-	 * identity is one more way back into the account. Only an explicit action
+	 * here (`requestEmailCodeToAdd`, §4.11.3), with the proposal's `state`, so
+	 * that it works on this connection whether or not it is the one that
+	 * proposed it (§4.11.2), as after a reconnect, while signed in to the
+	 * account that proposed it. The identity is unchanged,
+	 * and the address is one more way back into the account. Only an explicit action
 	 * does this; a link without the `state` of this browser's addition adds
 	 * only once the viewer says so (`addWithConfirmedLink`).
 	 */
@@ -1415,8 +1691,8 @@ export class ChatClient {
 		const addition = this.addition;
 		this.checkAddition(addition?.scheme ?? 'email');
 		if (!token) throw new Error('Enter the code you were sent');
-		if (!addition || addition.connection !== this.connectionId) throw new Error('The connection or account changed since the code was sent. Send a new code.');
-		await this.approveAddition(addition.scheme, token, addition.state);
+		if (!addition || addition.account !== this.you?.user_id || addition.url !== this.serverUrl) throw new Error('The connection or account changed since the code was sent. Send a new code.');
+		await this.approveAddition({ scheme: addition.scheme, token, state: addition.state }, addition.state, addition.scheme, addition.connection);
 		return addition.scheme;
 	}
 
@@ -1434,7 +1710,7 @@ export class ChatClient {
 		}
 		this.checkAddition(proposal.scheme);
 		if (!token.trim()) throw new Error('The link has no token');
-		await this.approveAddition(proposal.scheme, token.trim(), state);
+		await this.approveAddition({ scheme: proposal.scheme, token: token.trim() }, state, proposal.scheme);
 		return proposal.scheme;
 	}
 
@@ -1444,21 +1720,30 @@ export class ChatClient {
 	 * proposed on another device, or forgotten here (§4.11.2). Approval of an
 	 * addition works only on a connection signed in to the account that
 	 * proposed it, and a sign-in's token is refused on one (§4.11.3), so the
-	 * server refuses any other link. Either scheme the server offers
-	 * approves; what was added is recorded as with `signInWithLink`.
+	 * server refuses any other emailed link. Asked about, the token goes as
+	 * `scheme: "token"` (§4.11.2); what was added is recorded as with
+	 * `signInWithLink`. A bearer token, such as an invite's, may sign the
+	 * connection in as another account instead (§3.2.2): that adds nothing,
+	 * and the page connects again (`approveAddition`).
 	 */
 	async addWithConfirmedLink(token: string): Promise<ProposalScheme | 'link'> {
 		const offered = PROPOSAL_SCHEMES.filter((scheme) => this.server?.auth.includes(scheme));
-		if (!offered.length) throw new Error('This server does not sign in with email or an external page, so none can be added');
+		if (!offered.length) throw new Error('This server doesn’t support email sign-in, so no link can add to this account');
 		this.checkAddition(offered[0]);
 		if (!token.trim()) throw new Error('The link has no token');
 		const method = linkMethod(offered);
-		await this.approveAddition(offered[0], token.trim(), undefined, method);
+		await this.approveAddition({ scheme: 'token', token: token.trim() }, undefined, method);
 		return method;
 	}
 
-	/** Approves an addition on this connection, holding the sign-in guard meanwhile (see `addWithCode`). */
-	private async approveAddition(scheme: ProposalScheme, token: string, state: string | undefined, method: ProposalScheme | 'link' = scheme): Promise<void> {
+	/**
+	 * Approves an addition with `params` (an `auth` request's) on this
+	 * connection, holding the sign-in guard meanwhile (see `addWithCode`).
+	 * `proposedOn` is the connection a code's addition was proposed on.
+	 */
+	private async approveAddition(
+		params: JsonObject & { scheme: ProposalScheme | 'external' | 'token' }, state: string | undefined, method: ProposalScheme | 'external' | 'link', proposedOn?: number
+	): Promise<void> {
 		if (this.passkeyStarting) throw new Error('Already signing in; finish or cancel that first');
 		await this.readyToSignIn();
 		if (this.passkeyStarting) throw new Error('Already signing in; finish or cancel that first');
@@ -1469,8 +1754,17 @@ export class ChatClient {
 		const connection = this.connectionId;
 		this.emit();
 		try {
-			await this.passkeyRequest({ scheme, token });
-			if (controller.signal.aborted || connection !== this.connectionId || this.you?.user_id !== account) throw new Error('Connection changed; try again');
+			const result = await this.passkeyRequest(params).catch((cause: unknown) => {
+				// Refused on another connection than the one that proposed it, as after a reconnect: some servers refuse a code there whatever its `state`.
+				throw proposedOn !== undefined && proposedOn !== this.connectionId ? refusedElsewhere(cause) : cause;
+			});
+			// A bearer token signs the connection in as its own account (§3.2.2), adding nothing: this page's view is not
+			// that account's, so it connects again, resuming its own session where it keeps one.
+			if (isIdentity(result.you) && connection === this.connectionId && result.you.user_id !== account) {
+				this.restart();
+				throw new Error('The link signed in to another account instead of adding to this one, so nothing was added. Connecting again.');
+			}
+			if (controller.signal.aborted || connection !== this.connectionId || this.you?.user_id !== account) throw new Error('The connection changed; try again');
 			if (state) forgetProposal(state, this.now());
 			if (state && this.addition?.state === state) this.addition = undefined;
 			this.cancelPasskey();
@@ -1488,7 +1782,7 @@ export class ChatClient {
 	 * back into an account that is now a registered one (its guest token, if
 	 * any, still resumes it).
 	 */
-	private noteWayAdded(scheme: ProposalScheme | 'link'): void {
+	private noteWayAdded(scheme: ProposalScheme | 'external' | 'link'): void {
 		if (this.registeredSession) {
 			this.noteAdded(scheme);
 			return;
@@ -1498,22 +1792,22 @@ export class ChatClient {
 		this.noteSignIn(scheme);
 	}
 
-	private async passkeyBegin(action: 'register' | 'login', name: string | undefined): Promise<PasskeyChallenge> {
-		const options = await this.passkeyRequest({ scheme: 'webauthn', action, step: 'begin', ...(name && action === 'register' ? { name } : {}) });
-		const challengeId = typeof options.challenge_id === 'string' && options.challenge_id.length > 0
-			? options.challenge_id : undefined;
-		if (!challengeId) throw new Error('Passkey challenge was missing; try again');
-		if (!isJsonObject(options.public_key)) throw new Error('Passkey options were missing; try again');
-		return { challengeId, options, publicKey: options.public_key };
-	}
-
 	private async passkeyFinish(
 		action: 'register' | 'login', begun: PasskeyChallenge, credential: JsonObject,
 		controller: AbortController, connection: number, name: string | undefined
 	): Promise<OperationHandle | undefined> {
 		const finish = { scheme: 'webauthn', action, step: 'finish', challenge_id: begun.challengeId, credential };
 		const result = await this.passkeyRequest(finish);
-		if (controller.signal.aborted || connection !== this.connectionId) throw new Error('Connection changed; try again');
+		const named = this.passkeyFinished(action, result, controller, connection, name);
+		if (action === 'login') this.relabelPasskey(begun.publicKey, credential);
+		return named;
+	}
+
+	/** A verified finish step's `result` (§4.10), from a ceremony here or on the passkey page: who this connection is now. */
+	private passkeyFinished(
+		action: 'register' | 'login', result: JsonObject, controller: AbortController, connection: number, name: string | undefined
+	): OperationHandle | undefined {
+		if (controller.signal.aborted || connection !== this.connectionId) throw new Error('The connection changed; try again');
 		this.cancelPasskey();
 		// Signing in again on this connection: an address proposed for the account it was is not approved for this one.
 		if (action === 'login') this.addition = undefined;
@@ -1522,8 +1816,7 @@ export class ChatClient {
 		// account (§4.10): not a sign-in (§3.2), so its mutes stand (§4.5). For a registered session it
 		// is another way back in, not a new way it signed in; a guest's account becomes registered.
 		const adding = action === 'register' && this.authenticated;
-		if (!this.handleAuth(result, 'webauthn', adding)) throw new Error('Server authentication response did not include an identity');
-		if (action === 'login') this.relabelPasskey(begun.publicKey, credential);
+		if (!this.handleAuth(result, 'webauthn', adding)) throw new Error('The server didn’t say who you signed in as');
 		return this.authNameRequest;
 	}
 
@@ -1571,6 +1864,14 @@ export class ChatClient {
 		this.restart();
 	}
 
+	/**
+	 * The bearer token this session resumes with, if it has one: for `/debug-reveal-token`, apron-web's own debugging
+	 * command, which shows it only to this session. Undefined signed out, or where the server gave none.
+	 */
+	revealToken(): string | undefined {
+		return this.sessionToken;
+	}
+
 	async signOut(): Promise<void> {
 		// Push requests run in the background and never hold up signing out.
 		const pending = [...this.requests.values()].some((request) => request.method !== 'push_register' && request.method !== 'push_unregister');
@@ -1583,6 +1884,8 @@ export class ChatClient {
 		const user = this.pushUser;
 		this.pushRegistration = undefined;
 		this.pushUser = undefined;
+		// Its state goes too: signing in again registers afresh, and shows only what that answers.
+		this.pushStatus = undefined;
 		if (registration && user !== undefined) {
 			const key = pushKey(registration.url, user);
 			const entry = { url: registration.url, user };
@@ -1617,7 +1920,7 @@ export class ChatClient {
 	}
 
 	private cancelPasskey(): void {
-		this.endCeremony(new DOMException('Connection changed; try again', 'AbortError'));
+		this.endCeremony(new DOMException('The connection changed; try again', 'AbortError'));
 	}
 
 	/** Ends the sign-in ceremony, and the wait for one to start, aborting either with `cause`. */
@@ -1651,7 +1954,7 @@ export class ChatClient {
 		// The message ends this user's typing indicator for everyone (§4.6), so no
 		// `typing: 0` needs to follow it. It doesn't end `idle` (§4.5): only `idle: false` does.
 		this.sentTypingAt.delete(room);
-		const handle = this.enqueueRequest<MessageResult>('message', this.messageParams(room, text, format, options), { visible: true, allowBeforeAuth: false });
+		const handle = this.enqueueRequest<MessageResult>('message', this.messageParams(room, text, format, options), { visible: true, allowBeforeAuth: false }, options.requestId);
 		if (room === DEFAULT_ROOM_ID) {
 			handle.promise.then((result) => {
 				if (isLogId(result.message_id)) this.defaultPosts.add(result.message_id);
@@ -1692,6 +1995,16 @@ export class ChatClient {
 	}
 
 	/**
+	 * Lists the commands that the user can use (extension `ext:command_list`). Only to a server that advertises the
+	 * extension; any other refuses without asking. It waits for the connection, as requests do. The result as it
+	 * came: the caller, loaded on demand, reads it (`parseCommandList`) and keeps it (`$lib/ui/command-list`).
+	 */
+	listCommands(): Promise<JsonObject> {
+		if (!this.hasCap('ext:command_list')) return Promise.reject(new Error('This server doesn’t list its commands'));
+		return this.enqueueRequest('ext:command_list', {}, { visible: false, allowBeforeAuth: false }).promise;
+	}
+
+	/**
 	 * Shows a transient notice in a room for this session (§3.5), such as a
 	 * command's error: from `~private`, never sent or stored. `format` as a
 	 * message's: `markdown` for one with links.
@@ -1702,18 +2015,31 @@ export class ChatClient {
 	}
 
 	/**
+	 * Puts away a transient notice (§3.5) for the rest of the session. It was
+	 * never stored, so nothing is sent: it is only gone from this client.
+	 */
+	dismissNotice(room: string, key: string): void {
+		const notices = this.notices.get(room);
+		if (!notices?.some((notice) => notice.key === key)) return;
+		this.notices.set(room, notices.filter((notice) => notice.key !== key));
+		this.emit();
+	}
+
+	/**
 	 * Saves a message (capability `edit`, §4.4) from its latest stored snapshot:
 	 * every client field (`room_id`, `body`, bare `reply_to`) is resubmitted
 	 * unless the patch changes it. `ext` is not: a save merges it (§4.12), so
 	 * only the patch's keys go, and an empty value clears one, and only to a
-	 * server with capability `ext`. `deleted: true` omits `body` and `ext`.
+	 * server with capability `ext`. `deleted: true` omits `body` and `ext`; `deleted: false` saves a tombstone back.
+	 * `requestId`: the request's `id`, as `send`'s, for an action queued while offline that may go again as the same
+	 * request (§1.2).
 	 */
-	saveMessage(messageId: string, patch: MessagePatch = {}): OperationHandle<MessageResult> {
+	saveMessage(messageId: string, patch: MessagePatch = {}, requestId?: string): OperationHandle<MessageResult> {
 		const current = this.messageBase(messageId);
 		if (!current) return rejectedHandle('message', new Error('Message has not been loaded'));
 		const params: JsonObject = { message_id: messageId, room_id: patch.room_id ?? current.room_id };
-		// A tombstone stays a tombstone: saving it (a move, a reply change) resubmits `deleted`.
-		if (patch.deleted || current.deleted === true) {
+		// A tombstone stays a tombstone, unless saved back: saving it (a move, a reply change) resubmits `deleted`.
+		if (patch.deleted || (current.deleted === true && patch.deleted !== false)) {
 			params.deleted = true;
 		} else if (patch.body !== undefined) {
 			params.body = patch.body;
@@ -1726,7 +2052,7 @@ export class ChatClient {
 			params.reply_to = { message_id: patch.reply_to };
 		}
 		if (patch.ext !== undefined && !params.deleted && this.hasCap('ext')) params.ext = patch.ext;
-		const handle = this.enqueueRequest<MessageResult>('message', params, { visible: true, allowBeforeAuth: false });
+		const handle = this.enqueueRequest<MessageResult>('message', params, { visible: true, allowBeforeAuth: false }, requestId);
 		const { message_id: _id, ...state } = params;
 		this.trackSave(this.pendingMessageSaves, messageId, handle, state, () => this.store.message(messageId)?.log_id);
 		return handle;
@@ -1786,10 +2112,11 @@ export class ChatClient {
 	 * Replaces the text (and optionally the format) and keeps every other body
 	 * key. With `edits`, the embeds change in the same save: those removed are
 	 * left out, and those renamed get their new `title`; any it names that are
-	 * gone already are skipped. With `mentions`, they replace the body's
-	 * (§3.5): who the new text mentions, none leaving the key out.
+	 * gone already are skipped, and those `added` go after the rest (§4.8.2).
+	 * With `mentions`, they replace the body's (§3.5): who the new text
+	 * mentions, none leaving the key out.
 	 */
-	editMessage(messageId: string, text: string, format?: MessageFormat, edits?: EmbedEdits, mentions?: string[]): OperationHandle<MessageResult> {
+	editMessage(messageId: string, text: string, format?: MessageFormat, edits?: EmbedEdits, mentions?: string[], requestId?: string): OperationHandle<MessageResult> {
 		const current = this.messageBase(messageId);
 		const { embeds, ...rest }: MessageBody = { ...(isJsonObject(current?.body) ? current.body : {}), text, ...(format ? { format } : {}) };
 		if (mentions) {
@@ -1797,17 +2124,19 @@ export class ChatClient {
 			if (named.length > 0) rest.mentions = named;
 			else delete rest.mentions;
 		}
-		if (!edits || !Array.isArray(embeds)) return this.saveMessage(messageId, { body: { ...rest, ...(embeds !== undefined ? { embeds } : {}) } });
+		const added = edits?.added ?? [];
+		if (!edits || (!Array.isArray(embeds) && !added.length)) return this.saveMessage(messageId, { body: { ...rest, ...(embeds !== undefined ? { embeds } : {}) } }, requestId);
 		const removed = new Set((edits.removed ?? []).map(embedKey));
 		const titles = new Map((edits.renamed ?? []).map(({ embed, title }) => [embedKey(embed), title]));
-		const kept = embeds.flatMap((entry): JsonValue[] => {
+		const kept = (Array.isArray(embeds) ? embeds : []).flatMap((entry): JsonValue[] => {
 			if (!isJsonObject(entry)) return [entry];
 			const key = embedKey(entry);
 			if (removed.has(key)) return [];
 			const title = titles.get(key);
 			return [title === undefined ? entry : renamedEmbed(entry, title)];
 		});
-		return this.saveMessage(messageId, { body: kept.length ? { ...rest, embeds: kept } : rest });
+		kept.push(...(added as JsonValue[]));
+		return this.saveMessage(messageId, { body: kept.length ? { ...rest, embeds: kept } : rest }, requestId);
 	}
 
 	/**
@@ -1844,9 +2173,9 @@ export class ChatClient {
 		return this.saveMessage(messageId, { room_id: roomId });
 	}
 
-	/** Replaces the message with a tombstone. */
-	deleteMessage(messageId: string): OperationHandle<MessageResult> {
-		return this.saveMessage(messageId, { deleted: true });
+	/** Replaces the message with a tombstone. `requestId`: as `send`'s, to go again as the same request. */
+	deleteMessage(messageId: string, requestId?: string): OperationHandle<MessageResult> {
+		return this.saveMessage(messageId, { deleted: true }, requestId);
 	}
 
 	/** Sets or (with `null`) removes the message's `reply_to`. */
@@ -1858,10 +2187,10 @@ export class ChatClient {
 	 * Sets your complete emoji set on a message (capability `reactions`,
 	 * §4.7); `[]` clears it. The result is `{}`; the broadcast carries the state.
 	 */
-	react(messageId: string, emojis: string[]): OperationHandle {
+	react(messageId: string, emojis: string[], requestId?: string): OperationHandle {
 		const request = this.enqueueRequest('reactions', { message_id: messageId, emojis: [...emojis] }, {
 			visible: true, allowBeforeAuth: false
-		});
+		}, requestId);
 		const intent = { requestId: request.id, emojis: [...new Set(emojis)] };
 		this.reactionIntents.set(messageId, intent);
 		// The intent stays until a broadcast of the same set, or until the result
@@ -1909,25 +2238,27 @@ export class ChatClient {
 	}
 
 	/**
-	 * Updates a room's client fields with `room_set` (§4.2.4) from its latest
-	 * record with the patch applied, resubmitting `title` and `description`:
-	 * omitted fields are cleared, so `null` clears one. `ext` is not
-	 * resubmitted: `room_set` merges it (§4.12), so only the patch's keys go,
-	 * and an empty value clears one, and only to a server with capability
-	 * `ext`. `parent_room_id` and `private` are fixed at creation and never sent.
+	 * Updates a room's client fields with `room_set` (§4.2.4), which merges
+	 * them: only the fields the patch changes are sent, and `null` is sent as
+	 * `""`, which clears one. `ext` merges one level into its keys (§4.12),
+	 * so only the patch's keys go, an empty value clears one, and only to a
+	 * server with capability `ext`. `parent_room_id` and `private` are fixed
+	 * at creation and never sent.
 	 */
 	updateRoom(roomId: string, patch: RoomPatch): OperationHandle<RoomResult> {
-		// Build on the latest submitted update while one is unconfirmed.
+		// The record expected back builds on the latest submitted update while one is unconfirmed.
 		const stored = this.store.room(roomId);
-		const current = this.pendingRoomSaves.get(roomId)?.state ?? (stored ? roomClientFields(stored) : {});
+		const state: JsonObject = { ...(this.pendingRoomSaves.get(roomId)?.state ?? (stored ? roomClientFields(stored) : {})) };
 		const params: JsonObject = { room_id: roomId };
 		for (const key of ['title', 'description'] as const) {
-			const value = patch[key] === undefined ? current[key] : patch[key];
-			if (value !== undefined && value !== null) params[key] = value;
+			const value = patch[key];
+			if (value === undefined) continue;
+			params[key] = value ?? '';
+			if (value) state[key] = value;
+			else delete state[key];
 		}
 		if (patch.ext !== undefined && this.hasCap('ext')) params.ext = patch.ext;
 		const handle = this.enqueueRequest<RoomResult>('room_set', params, { visible: true, allowBeforeAuth: false });
-		const { room_id: _id, ...state } = params;
 		this.trackSave(this.pendingRoomSaves, roomId, handle, state, () => this.store.room(roomId)?.log_id);
 		return handle;
 	}
@@ -1970,20 +2301,23 @@ export class ChatClient {
 	/**
 	 * Reports typing in a room as an `activity` notification (capability `activity`,
 	 * §4.6): `typing` seconds while active, `0` to stop. Sends nothing
-	 * to a server without the capability.
+	 * to a server without the capability. Servers limit these per user, stops
+	 * included, so a stop goes only while the last one sent may still show.
 	 */
 	sendTyping(room: string, active: boolean): void {
 		if (room === DEFAULT_ROOM_ID || !this.authenticated || !this.hasCap('activity') || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
 		const previous = this.sentTypingAt.get(room);
 		const now = Date.now();
 		// Refresh well inside the advertised lifetime, not on every keypress.
-		// Repeated inactive events do not need another notification either.
+		// Repeated inactive events do not need another notification either,
+		// nor does one after the indicator ran out by itself.
 		if (active) {
 			if (previous !== undefined && now - previous < TYPING_REFRESH_MS) return;
 			this.sentTypingAt.set(room, now);
 		} else {
 			if (previous === undefined) return;
 			this.sentTypingAt.delete(room);
+			if (now - previous >= TYPING_TIMEOUT_S * 1000) return;
 		}
 		this.sendFrame({ method: 'activity', params: { room_id: room, typing: active ? TYPING_TIMEOUT_S : 0 } });
 	}
@@ -2068,13 +2402,83 @@ export class ChatClient {
 	 * that room and its threads only.
 	 */
 	setMute(mute: number | boolean, roomId?: string): Promise<void> {
-		const promise = !this.authenticated || !this.registeredSession || !this.hasCap('status')
+		const key = roomId ?? '';
+		const promise = !this.registeredSession
 			? Promise.reject(new Error('Sign in to pause notifications'))
-			: this.enqueueRequest('status', { ...(roomId !== undefined ? { room_id: roomId } : {}), mute }, { visible: false, allowBeforeAuth: false }).promise.then(() => undefined);
+			: this.authenticated
+				? (this.hasCap('status') ? this.sendMute(key, mute).catch((cause: unknown) => {
+					// Lost with the connection: it waits for the next, as one asked for while away does.
+					if (!(cause instanceof ConnectionLost) || !this.running || !this.keepsPauses()) throw cause;
+					this.holdMute(key, mute);
+				}) : Promise.reject(new Error('Sign in to pause notifications')))
+				: this.running && this.keepsPauses()
+					? Promise.resolve(this.holdMute(key, mute))
+					: Promise.reject(new Error('Not connected'));
 		// A caller that doesn't wait for the answer leaves no unhandled rejection.
 		promise.catch(() => undefined);
 		return promise;
 	}
+
+	/** The server, as its last connection offered it, keeps pauses (capability `status`). */
+	private keepsPauses(): boolean {
+		return this.keptServer?.capabilities?.includes('status') === true;
+	}
+
+	private sendMute(key: string, mute: number | boolean): Promise<void> {
+		return this.enqueueRequest('status', { ...(key ? { room_id: key } : {}), mute }, { visible: false, allowBeforeAuth: false }).promise.then(() => undefined);
+	}
+
+	/**
+	 * A pause asked for while not signed in: it shows here at once, and goes at the next sign-in. What the server
+	 * says of that scope meanwhile is kept under it (`underHeldMutes`), not shown.
+	 */
+	private holdMute(key: string, mute: number | boolean): void {
+		if (!this.heldMutes.has(key)) this.underHeldMutes.set(key, key ? this.roomMutes.get(key) : this.mutedUntil);
+		this.heldMutes.set(key, mute);
+		if (key) this.applyRoomMute(key, mute);
+		else this.applyMute(mute);
+		this.emit();
+	}
+
+	/** Signed in: each held pause goes, and stays held if the connection goes first; one the server refuses is undone. */
+	private sendHeldMutes(): void {
+		if (!this.hasCap('status')) {
+			for (const key of [...this.heldMutes.keys()]) this.undoHeldMute(key);
+			return;
+		}
+		for (const [key, mute] of this.heldMutes) {
+			this.sendMute(key, mute).then(() => {
+				if (this.heldMutes.get(key) !== mute) return;
+				this.heldMutes.delete(key);
+				this.underHeldMutes.delete(key);
+			}, (cause: unknown) => {
+				if (cause instanceof ConnectionLost || this.heldMutes.get(key) !== mute) return;
+				console.warn('[apron] a pause asked for while away was refused', cause);
+				this.undoHeldMute(key);
+			});
+		}
+	}
+
+	/** A held pause that can't go: what the server last said of its scope shows again. */
+	private undoHeldMute(key: string): void {
+		const under = this.underHeldMutes.get(key);
+		this.heldMutes.delete(key);
+		this.underHeldMutes.delete(key);
+		if (!key) this.setMutedUntil(under);
+		else {
+			if (under === undefined) this.roomMutes.delete(key);
+			else this.roomMutes.set(key, under);
+			this.scheduleRoomUnmutes();
+		}
+		this.emit();
+	}
+
+	/** Held pauses are the session's: signing out, another account or another server drops them. */
+	private dropHeldMutes(): void {
+		this.heldMutes.clear();
+		this.underHeldMutes.clear();
+	}
+
 
 	/**
 	 * Sets your `status` with `me` (§3.3, §4.5): `online` (the default),
@@ -2083,7 +2487,7 @@ export class ChatClient {
 	 * is the one in effect. Needs capability `status`.
 	 */
 	setStatus(status: string): Promise<Identity> {
-		if (!this.hasCap('status')) return Promise.reject(new Error('This server has no status'));
+		if (!this.hasCap('status')) return Promise.reject(new Error('This server doesn’t support status'));
 		return this.updateProfile({ status });
 	}
 
@@ -2097,7 +2501,10 @@ export class ChatClient {
 	private handleStatus(params: JsonObject | undefined): void {
 		if (!params || !isMuteValue(params.mute)) return;
 		if (params.room_id !== undefined && typeof params.room_id !== 'string') return;
-		if (params.room_id === undefined) this.applyMute(params.mute);
+		const key = params.room_id ?? '';
+		// A pause held to send says what shows until it goes: the server's is kept under it.
+		if (this.heldMutes.has(key)) this.underHeldMutes.set(key, muteEnd(params.mute));
+		else if (params.room_id === undefined) this.applyMute(params.mute);
 		else this.applyRoomMute(params.room_id, params.mute);
 		this.emit();
 	}
@@ -2111,6 +2518,12 @@ export class ChatClient {
 		this.applyMute(false);
 		this.roomMutes.clear();
 		this.scheduleRoomUnmutes();
+		// Held pauses still show, over nothing the server has said yet.
+		for (const [key, mute] of this.heldMutes) {
+			this.underHeldMutes.set(key, undefined);
+			if (key) this.applyRoomMute(key, mute);
+			else this.applyMute(mute);
+		}
 	}
 
 	/** Takes your unscoped `mute` (§4.5): seconds left, `true`, or `false` (or `0`, or undefined) when not paused. */
@@ -2205,6 +2618,11 @@ export class ChatClient {
 			this.pushError = undefined;
 			this.emit();
 		}
+		// Registering the same `url` again keeps its state (§4.9.1); another `url` or account starts without one.
+		if (this.pushStatus && (this.pushStatus.url !== registration?.url || this.pushStatus.user !== user)) {
+			this.pushStatus = undefined;
+			this.emit();
+		}
 		this.syncPush();
 	}
 
@@ -2246,14 +2664,21 @@ export class ChatClient {
 		if (this.you?.user_id !== this.pushUser) return;
 		this.pushSent = true;
 		const user = this.pushUser;
-		this.pushRequest('push_register', registration, () => this.pushRegistration === registration && this.you?.user_id === user).then(() => {
-			if (this.pushRegistration !== registration || this.pushError === undefined) return;
+		this.pushRequest('push_register', pushRegisterParams(registration, this.server), () => this.pushRegistration === registration && this.you?.user_id === user).then((result) => {
+			if (this.pushRegistration !== registration) return;
+			const status = this.pushStatus?.status;
+			const next = pushStatusOf(result);
+			const changed = next?.state !== status?.state || next?.reason !== status?.reason;
+			if (changed) this.pushStatus = next && user !== undefined ? { user, url: registration.url, status: next } : undefined;
+			if (!changed && this.pushError === undefined) return;
 			this.pushError = undefined;
 			this.emit();
 		}, (cause: Error & { code?: number }) => {
 			// Lost with the connection, it goes again after the next `auth`; a refusal is the user's to see.
 			if (cause.code === undefined || this.pushRegistration !== registration) return;
 			this.pushError = cause.message || 'The server refused push notifications for this device.';
+			// Refused, the registration's earlier state no longer says how its deliveries go: it doesn't come back once the error clears.
+			this.pushStatus = undefined;
 			this.emit();
 		});
 	}
@@ -2277,7 +2702,7 @@ export class ChatClient {
 		const connection = this.connectionId;
 		const send = (): Promise<JsonObject> => connection === this.connectionId && this.pushReady() && still()
 			? this.enqueueRequest(method, params, { visible: false, allowBeforeAuth: false }).promise
-			: Promise.reject(new Error('Connection changed; not sent'));
+			: Promise.reject(new Error('The connection changed; not sent'));
 		// One on an earlier connection was answered or lost with it: nothing to wait for.
 		const before = this.pushChains.get(url);
 		const promise = before?.connection === connection ? before.settled.then(send) : send();
@@ -2296,7 +2721,9 @@ export class ChatClient {
 	 * would be dropped by the server, so it costs a frame for nothing.
 	 */
 	markRead(roomId: string, messageId: string): void {
-		if (roomId === DEFAULT_ROOM_ID || !this.authenticated || !this.registeredSession || !this.hasCap('activity') || !isLogId(messageId)) return;
+		if (roomId === DEFAULT_ROOM_ID || !this.registeredSession || !isLogId(messageId)) return;
+		if (!this.authenticated) return this.holdReadCursor(roomId, messageId);
+		if (!this.hasCap('activity')) return;
 		const current = this.readCursor(roomId);
 		if (current !== undefined && compareLogIds(messageId, current) <= 0) return;
 		this.setReadCursor(roomId, this.you!.user_id, messageId);
@@ -2328,6 +2755,20 @@ export class ChatClient {
 			messageId,
 			timer: waiting?.timer ?? setTimeout(() => this.flushReadCursors(roomId), Math.max(0, wait))
 		});
+	}
+
+	/**
+	 * Read while not signed in (offline, or while reconnecting): the cursor waits for the next sign-in, as one that
+	 * waited out its interval does, where the server last connected to keeps read cursors.
+	 */
+	private holdReadCursor(roomId: string, messageId: string): void {
+		const server = this.keptServer;
+		if (!server?.capabilities?.includes('activity') || !serverSettings(server).read_cursors || this.withholdsRead(roomId)) return;
+		const waiting = this.readWaiting.get(roomId);
+		const sent = this.readSent.get(roomId);
+		if ((waiting && compareLogIds(messageId, waiting.messageId) <= 0) || (sent !== undefined && compareLogIds(messageId, sent) <= 0)) return;
+		if (waiting?.timer) clearTimeout(waiting.timer);
+		this.readWaiting.set(roomId, { messageId });
 	}
 
 	/** Sends the read cursors waiting, or one room's, on a signed-in connection; otherwise they wait for the next. */
@@ -2365,7 +2806,7 @@ export class ChatClient {
 
 	/** Your cursor in `roomId` stays here: Read Receipts are off, and the server would show it to the room's members. */
 	private withholdsRead(roomId: string): boolean {
-		return this.receiptsOff && this.store.room(roomId)?.private === true && serverSettings(this.server).read_receipts === 'private';
+		return this.receiptsOff && this.store.room(roomId)?.private === true && serverSettings(this.server ?? this.keptServer).read_receipts === 'private';
 	}
 
 	/** Forgets the read cursors sent and waiting, as for another account. */
@@ -2666,7 +3107,7 @@ export class ChatClient {
 		const sendsExt = ext !== undefined && (this.hasCap('ext') || (this.hasCap('ext:bio') && Object.keys(ext).every((key) => key === 'bio')));
 		const params: JsonObject = { ...fields, ...(sendsExt ? { ext } : {}) };
 		return this.enqueueRequest('me', params, { visible: true, allowBeforeAuth: false }).promise.then((result) => {
-			if (!isIdentity(result.you)) throw new Error('The server did not return your profile');
+			if (!isIdentity(result.you)) throw new Error('The server didn’t return your profile');
 			this.setYou(cloneJson(result.you), true);
 			if (patch.name !== undefined) this.adoptName(result.you, patch.name.trim());
 			this.emit();
@@ -2685,8 +3126,7 @@ export class ChatClient {
 		room: string, text: string, attached: Array<File | UploadFile>, format: MessageFormat = 'plain', options: SendOptions = {}, command = false
 	): { sent: Promise<JsonObject>; uploaded: Promise<void> } {
 		const files = attached.map((item) => (item instanceof File ? { file: item } : item));
-		const uploads: Embed[] = files.map(({ file, title = file.name }) => ({ kind: 'upload', ...(title ? { title } : {}) }));
-		const embeds = [...(options.embeds ?? []), ...uploads];
+		const embeds = [...(options.embeds ?? []), ...uploadEmbeds(files)];
 		// A command takes embeds as arguments, and its result lists their write URLs too (§4.8.3, §4.1).
 		const handle: OperationHandle = command ? this.command(room, text, { ...options, embeds }) : this.send(room, text, format, { ...options, embeds });
 		const uploaded = handle.promise.then((result) => this.writeUploads(result, files));
@@ -2701,35 +3141,68 @@ export class ChatClient {
 	 */
 	uploadAvatar(file: File): Promise<void> {
 		const request = this.enqueueRequest('command', {
-			body: { text: '/avatar', embeds: [{ kind: 'upload', ...(file.name ? { title: file.name } : {}) }] }
+			body: { text: '/avatar', embeds: uploadEmbeds([{ file }]) }
 		}, { visible: true, allowBeforeAuth: false });
 		return request.promise.then((result) => this.writeUploads(result, [{ file }]));
 	}
 
+	/**
+	 * Attaches `files` again to your message `messageId`, as new upload embeds in place of its pending ones `stale`:
+	 * an upload's write is had only from the request that made it (§4.8.3), so one whose write was lost or spent
+	 * unfinished is made anew, in a save (§4.4, §4.8.2). A tombstone (a message of files only, none of them written in
+	 * time) is saved back as `body`, with them. `sent` and `uploaded` as `sendFiles`'.
+	 */
+	reattachUploads(messageId: string, stale: readonly string[], files: UploadFile[], body: MessageBody, requestId?: string): { sent: Promise<JsonObject>; uploaded: Promise<void> } {
+		const current = this.messageBase(messageId);
+		const base: MessageBody = current?.deleted !== true && isJsonObject(current?.body) ? (current.body as MessageBody) : body;
+		const kept = (Array.isArray(base.embeds) ? base.embeds : []).filter((embed) => !(isJsonObject(embed) && typeof embed.embed_id === 'string' && stale.includes(embed.embed_id)));
+		const handle = this.saveMessage(messageId, { body: { ...base, embeds: [...kept, ...uploadEmbeds(files)] }, deleted: false }, requestId);
+		return { sent: handle.promise, uploaded: handle.promise.then((result) => this.writeUploads(result, files)) };
+	}
+
 	/** Writes each file to the upload embed the result lists for it, in order. */
-	private async writeUploads(result: JsonObject, files: UploadFile[]): Promise<void> {
+	private writeUploads(result: JsonObject, files: UploadFile[]): Promise<void> {
 		const written = (Array.isArray(result.embeds) ? result.embeds : [])
 			.filter((embed): embed is JsonObject => isJsonObject(embed) && embed.kind === 'upload' && typeof embed.write_url === 'string' && typeof embed.embed_id === 'string');
-		if (written.length < files.length) throw new Error('The server did not accept the attachment');
-		const failures: string[] = [];
-		await Promise.all(files.map(async ({ file, title, width, height }, index) => {
-			const embedId = written[index].embed_id as string;
-			const state: UploadState = { name: title || file.name || 'File', progress: 0, ...(width && height ? { width, height } : {}) };
+		if (written.length < files.length) return Promise.reject(new Error('The server didn’t accept the attachment'));
+		return this.writeFiles(files.map((file, index) => ({ ...file, embedId: written[index].embed_id as string, writeUrl: written[index].write_url as string })));
+	}
+
+	/**
+	 * Writes each file to its upload embed's `writeUrl` (§4.8.3), side by side, showing how far each has got in the
+	 * snapshot's `uploads` (and the file itself, where `preview` is given): rejects with the first failure (a
+	 * `WriteError` for the server's refusal), once all have settled.
+	 */
+	async writeFiles(files: Array<UploadFile & { embedId: string; writeUrl: string }>): Promise<void> {
+		const failures: unknown[] = [];
+		await Promise.all(files.map(async ({ file, title, width, height, preview, embedId, writeUrl }) => {
+			const state: UploadState = { name: title || file.name || 'File', progress: 0, ...(width && height ? { width, height } : {}), ...(preview ? { preview } : {}) };
 			this.uploads.set(embedId, state);
 			this.emit();
 			try {
-				await writeEmbed(written[index].write_url as string, file, (progress) => {
+				await writeEmbed(writeUrl, file, (progress) => {
 					state.progress = progress;
 					this.emit();
 				});
-				this.uploads.delete(embedId);
+				// Shown from this device a while yet, so it doesn't fall back to a placeholder before the server's copy
+				// comes (which shows in its place once it does).
+				if (preview) {
+					state.progress = 1;
+					setTimeout(() => {
+						if (this.uploads.get(embedId) !== state) return;
+						this.uploads.delete(embedId);
+						this.emit();
+					}, WRITTEN_PREVIEW_MS);
+				} else {
+					this.uploads.delete(embedId);
+				}
 			} catch (cause) {
 				state.failed = cause instanceof Error ? cause.message : 'Upload failed';
-				failures.push(state.failed);
+				failures.push(cause);
 			}
 			this.emit();
 		}));
-		if (failures.length) throw new Error(failures[0]);
+		if (failures.length) throw failures[0];
 	}
 
 	/**
@@ -2810,7 +3283,7 @@ export class ChatClient {
 				// First load: only the newest page, as recovery without a
 				// checkpoint may (§4.3.5). Everything up to H is then covered for
 				// live delivery, and older pages load on demand.
-				const result = await this.historyQueue.request(room.id, { room_id: room.id, before: head, limit: THREAD_PAGE_SIZE }, { retry: true }).promise;
+				const result = await this.requestOlder(room.id, head, THREAD_PAGE_SIZE);
 				if (stale()) return;
 				if (!validHistoryMetadata(result)) throw new Error('Invalid history response');
 				this.observeHistoryResponse(room, result);
@@ -2868,26 +3341,35 @@ export class ChatClient {
 
 	/**
 	 * Loads the page of a thread's history just before what is loaded, when a
-	 * newest-first load left older records (§4.3.2, backward paging).
+	 * newest-first load left older records (§4.3.2, backward paging). `limit`
+	 * entries at most (`THREAD_PAGE_SIZE` unless asked otherwise).
 	 */
-	async loadOlder(roomId: string): Promise<void> {
+	async loadOlder(roomId: string, limit = THREAD_PAGE_SIZE): Promise<void> {
 		const room = this.rooms.get(roomId);
-		if (!room || room.loadingOlder || !this.hasOlderRecords(room) || room.olderBefore === undefined) return;
+		if (!room || room.loadingOlder || !this.hasOlderRecords(room)) return;
+		const bottom = (room.olderBefore ?? room.floor)!;
 		const generation = room.loadGeneration;
 		const stale = () => this.rooms.get(room.id) !== room || room.loadGeneration !== generation;
 		room.loadingOlder = true;
 		this.emit();
 		try {
-			const before = decrement(room.olderBefore);
-			// What this device kept first: it says nothing new of the server's log, so only its records apply.
-			const kept = this.olderSource ? await this.olderSource(room.id, before, THREAD_PAGE_SIZE).catch(() => undefined) : undefined;
+			const before = decrement(bottom);
+			// What this device kept first: it says nothing new of the server's log, so only its records apply. Below the
+			// floor, where it keeps history there (`localFrom`), it is all there is: installed as it is.
+			const kept = this.olderSource ? await this.olderSource(room.id, before, limit).catch(() => undefined) : undefined;
 			if (stale()) return;
 			if (kept && validHistoryMetadata(kept)) {
-				this.installPage(kept, room);
+				this.installPage(kept, room, room.localFrom !== undefined);
 				this.noteOlderPage(room, kept);
 				return;
 			}
-			const result = await this.historyQueue.request(room.id, { room_id: room.id, before, limit: THREAD_PAGE_SIZE }, { retry: true }).promise;
+			if (!this.serverHasOlder(room)) {
+				// The device has nothing older after all (pruned meanwhile, or it reached its start): its history ends at what
+				// is loaded, which stays what only it has.
+				room.localFrom = room.olderBefore !== undefined && room.floor !== undefined && compareLogIds(room.olderBefore, room.floor) < 0 ? room.olderBefore : undefined;
+				return;
+			}
+			const result = await this.requestOlder(room.id, before, limit);
 			if (stale()) return;
 			if (!validHistoryMetadata(result)) throw new Error('Invalid history response');
 			this.observeHistoryResponse(room, result);
@@ -2900,6 +3382,46 @@ export class ChatClient {
 		}
 	}
 
+	/**
+	 * A page of a room's history from the server, the newest `limit` entries at or before `before` (§4.3.2: without
+	 * `after`, which would make it the oldest), without installing it: nothing in the store or on screen changes. For
+	 * filling what this device keeps from further back than the room has loaded (`$lib/ui/backfill`). As `loadOlder`,
+	 * it waits out a limit and goes on (`retry`); `~private` messages are left out, as they always are.
+	 */
+	async fetchOlder(roomId: string, before: string, limit: number): Promise<FetchedPage> {
+		if (!this.hasCap('history')) throw new Error('This server doesn’t support history');
+		const result = await this.requestOlder(roomId, before, limit);
+		if (!validHistoryMetadata(result)) throw new Error('Invalid history response');
+		const records = decodeHistoryRecords(result);
+		const first = isLogId(result.first_log_id) ? result.first_log_id : undefined;
+		return {
+			messages: records.messages.filter((message) => message.room_id === roomId && message.from.user_id !== '~private'),
+			reactions: records.reactions.filter((set) => set.room_id === undefined || set.room_id === roomId),
+			memberships: records.memberships.filter((entry) => entry.room_id === roomId),
+			...(first !== undefined ? { first } : {}),
+			more: result.more && first !== undefined
+		};
+	}
+
+	/**
+	 * The newest `limit` entries of a room's log at or before `before` (§4.3.2), as the server answers: waits out a
+	 * limit. The request's own promise, not one more: what awaits it goes on as soon as the answer is in.
+	 */
+	private requestOlder(roomId: string, before: string, limit: number): Promise<JsonObject> {
+		return this.historyQueue.request(roomId, { room_id: roomId, before, limit }, { retry: true }).promise;
+	}
+
+	/**
+	 * Says where this device keeps `roomId`'s history from, below its floor (`from`), or that it keeps none there
+	 * (undefined): what `loadOlder` may page from it once the server's is loaded (`$lib/history`).
+	 */
+	keptBelow(roomId: string, from: string | undefined): void {
+		const room = this.rooms.get(roomId) ?? this.retainedRooms.get(roomId);
+		if (!room || room.localFrom === from) return;
+		room.localFrom = from;
+		this.emit();
+	}
+
 	/** Records where a backward page ended: its `first_log_id` bounds the next one. */
 	private noteOlderPage(room: RoomState, result: ValidHistoryResponse): void {
 		const first = isLogId(result.first_log_id) ? result.first_log_id : undefined;
@@ -2907,8 +3429,20 @@ export class ChatClient {
 		room.hasOlder = result.more && first !== undefined;
 	}
 
-	/** Older records remain above the room's floor. */
+	/**
+	 * Older records remain to load: the server's, above the room's floor, or, below what is loaded, what this device
+	 * keeps from below it (`localFrom`).
+	 */
 	private hasOlderRecords(room: RoomState): boolean {
+		// Asked of every room each snapshot: the server's part inline (`serverHasOlder`), the device's only where it keeps any.
+		if (room.hasOlder && room.olderBefore !== undefined && (room.floor === undefined || compareLogIds(room.olderBefore, room.floor) > 0)) return true;
+		if (room.localFrom === undefined) return false;
+		const bottom = room.olderBefore ?? room.floor;
+		return bottom !== undefined && this.olderSource !== undefined && compareLogIds(room.localFrom, bottom) < 0;
+	}
+
+	/** The server has older records than what is loaded, above the room's floor. */
+	private serverHasOlder(room: RoomState): boolean {
 		if (!room.hasOlder || room.olderBefore === undefined) return false;
 		return room.floor === undefined || compareLogIds(room.olderBefore, room.floor) > 0;
 	}
@@ -2958,22 +3492,27 @@ export class ChatClient {
 	 * session starts with it.
 	 */
 	private connecting(reconnecting: boolean): void {
-		if (this.fresh && this.freshHook && !this.rooms.size && !this.retainedRooms.size) {
-			// A new session: what was kept for this server goes in before it signs in (`beforeFreshSession`),
-			// while the connection opens.
-			this.fresh = false;
-			const preparing: Promise<void> = Promise.race([
-				this.freshHook().catch(() => undefined),
-				new Promise<void>((resolve) => setTimeout(resolve, FRESH_HOOK_MS))
-			]).then(() => {
-				if (this.preparing === preparing) this.preparing = undefined;
-			});
-			this.preparing = preparing;
-		}
+		this.prepareFresh();
 		this.status = reconnecting ? 'reconnecting' : 'connecting';
 		this.error = undefined;
 		this.connectionErrored = false;
 		this.emit();
+	}
+
+	/**
+	 * A new session: what was kept for this server goes in before it signs in (`beforeFreshSession`), while the
+	 * connection opens, or as it waits for the network. Once per session.
+	 */
+	private prepareFresh(): void {
+		if (!this.fresh || !this.freshHook || this.rooms.size || this.retainedRooms.size) return;
+		this.fresh = false;
+		const preparing: Promise<void> = Promise.race([
+			this.freshHook().catch(() => undefined),
+			new Promise<void>((resolve) => setTimeout(resolve, FRESH_HOOK_MS))
+		]).then(() => {
+			if (this.preparing === preparing) this.preparing = undefined;
+		});
+		this.preparing = preparing;
 	}
 
 	/** The current socket has opened. */
@@ -3095,6 +3634,7 @@ export class ChatClient {
 		const previousPing = this.server?.ping;
 		const previousCapabilities = this.server?.capabilities ?? [];
 		this.server = server;
+		this.keptServer = server;
 		// Greeted: the socket is open and the server on it. From here pings (§1) and request timeouts watch it.
 		this.transport.greeted(previousPing !== this.server.ping);
 		// Each frame fully replaces the last (§3.1): features are worth trying again.
@@ -3157,8 +3697,8 @@ export class ChatClient {
 		}
 		if (!resume && linked) {
 			// An email or external sign-in with nothing to resume it by: signed out, not a guest.
-			// A `link` one, either scheme: named as neither, and the connect screen opens on one the server has.
-			const way = this.signedInWith === 'link' ? undefined : this.signedInWith as ProposalScheme;
+			// A `link` one (an email link, from before links said which): named as neither, and the connect screen opens on email.
+			const way = this.signedInWith === 'link' ? undefined : this.signedInWith as 'email' | 'external';
 			const again = way ? (auth.includes(way) ? way : undefined) : PROPOSAL_SCHEMES.find((scheme) => auth.includes(scheme));
 			this.reconnectHeld = true;
 			this.signInNeeded = again ?? (auth.includes('webauthn') ? 'webauthn' : undefined);
@@ -3240,7 +3780,7 @@ export class ChatClient {
 	private handleAuth(result: JsonObject, signedIn?: SignInMethod, added = false): boolean {
 		const identity = result.you;
 		if (!isIdentity(identity)) {
-			this.error = 'Server authentication response did not include an identity';
+			this.error = 'The server didn’t say who you signed in as';
 			this.emit();
 			return false;
 		}
@@ -3268,6 +3808,9 @@ export class ChatClient {
 		if (signIn && previousUserId !== undefined && identity.user_id !== previousUserId) {
 			this.forgetListedRooms();
 			this.clearReadCursors();
+			// Another account's: what it asked for isn't this one's, nor shown for it.
+			this.dropHeldMutes();
+			this.resetMutes();
 		}
 		this.resumingUserId = undefined;
 		if (signedIn && added && this.registeredSession) {
@@ -3318,6 +3861,7 @@ export class ChatClient {
 		// Requests queued while this connection was authenticating go out now, and read cursors that waited.
 		for (const request of this.requests.values()) this.sendRequest(request);
 		this.flushReadCursors();
+		this.sendHeldMutes();
 		// Renaming is a logged mutation on some servers: send the saved name only
 		// when the server doesn't already have it, and not again after it was
 		// denied, unless this sign-in is a registered one that may now be allowed.
@@ -3589,8 +4133,9 @@ export class ChatClient {
 	 */
 	private setYou(identity: Identity, complete: boolean): void {
 		const changed = this.you?.user_id !== identity.user_id;
-		// A pending addition belongs to the account that proposed it (§4.11.3): another identity needs a new code.
-		if (changed) this.addition = undefined;
+		// A pending addition belongs to the account that proposed it (§4.11.3): another identity needs a new code. The
+		// same account again, after a reconnect, keeps it: its code works there with its state (§4.11.2).
+		if (this.addition && this.addition.account !== identity.user_id) this.addition = undefined;
 		this.you = this.noteUser(identity, { own: true, complete });
 		// `mine` in every reaction summary depends on the viewer.
 		if (changed) for (const room of this.rooms.values()) room.dirty = true;
@@ -3613,10 +4158,45 @@ export class ChatClient {
 		} else if (isIdentity(params.new)) {
 			const current = this.noteUser(cloneJson(params.new));
 			if (isIdentity(params.old) && params.old.user_id !== current.user_id) this.retireUserId(params.old.user_id, current.user_id);
+		} else if (isJsonObject(params.new) && Object.keys(params.new).length === 0 && isIdentity(params.old)) {
+			this.removeUser(params.old.user_id);
 		} else {
 			return;
 		}
 		this.emit();
+	}
+
+	/**
+	 * A user the server removed with their records (`new` of `{}`, §3.3.3): forgotten here, with what they sent,
+	 * reacted and joined, so nobody shows under their name any more, a rebuild's held live records included (its
+	 * first page would bring them back). A `user_id` retired into them only stops showing as them: what was logged
+	 * under it stays, as the server keeps it. Never you: the server closes your own connections instead.
+	 */
+	private removeUser(userId: string): void {
+		if (userId === this.you?.user_id) return;
+		const unaliased = new Set<string>();
+		for (const [retired, current] of [...this.userAliases]) {
+			if (current !== userId) continue;
+			this.userAliases.delete(retired);
+			unaliased.add(retired);
+		}
+		if (unaliased.size) this.store.sendersRetired(unaliased);
+		this.users.delete(userId);
+		this.recordedUsers.delete(userId);
+		this.sawOffline.delete(userId);
+		for (const readers of this.reads.values()) readers.delete(userId);
+		for (const typing of [...this.typing.values()]) if (typing.from.user_id === userId) this.removeTyping(typing.room, userId);
+		const gone = this.store.removeUser(userId);
+		const recovering = [...this.rooms.values(), ...this.retainedRooms.values()].flatMap((room) => (room.recovery ? [room.recovery] : []));
+		for (const recovery of recovering) {
+			for (const live of recovery.buffer) if (live.kind === 'message' && live.record.from.user_id === userId) gone.add(live.record.message_id);
+		}
+		for (const recovery of recovering) {
+			const kept = recovery.buffer.filter((live) => live.record.from.user_id !== userId && !gone.has(live.record.message_id));
+			if (kept.length === recovery.buffer.length) continue;
+			recovery.buffer = kept;
+			recovery.bufferBytes = kept.reduce((bytes, live) => bytes + recordBytes(live.record), 0);
+		}
 	}
 
 	/**
@@ -3755,9 +4335,19 @@ export class ChatClient {
 	 * `next`, current again (a user changing back), is no one's alias.
 	 */
 	private retireUserId(old: string, next: string): void {
+		// Told again (a resuming client is told the changes since): nothing changes.
+		if (this.userAliases.get(old) === next) return;
+		this.store.noteRetired(old, next);
+		const moved = new Set([old, next]);
 		this.userAliases.delete(next);
-		for (const [retired, current] of this.userAliases) if (current === old) this.userAliases.set(retired, next);
+		for (const [retired, current] of this.userAliases) {
+			if (current !== old) continue;
+			this.userAliases.set(retired, next);
+			moved.add(retired);
+		}
 		this.userAliases.set(old, next);
+		// Their messages show as sent by `next` (`ProtocolStore.shown`); those of `next`, current again, as its own.
+		this.store.sendersRetired(moved);
 		// The same person, so when this page saw them go offline goes with them.
 		const saw = this.sawOffline.get(old);
 		if (saw !== undefined) {
@@ -4305,7 +4895,10 @@ export class ChatClient {
 		const recovery = room.recovery;
 		if (!recovery?.rebuild) return;
 		recovery.rebuild = false;
-		this.store.clearRoom(room.id);
+		this.store.clearRoom(room.id, room.floor);
+		// What was paged back meanwhile (from the device, below the floor) went with the rest: paged again from the floor.
+		room.olderBefore = undefined;
+		room.hasOlder = false;
 		for (const live of recovery.buffer) this.applyLive(live);
 		room.timeline = createTimeline(room.id);
 	}
@@ -4393,7 +4986,7 @@ export class ChatClient {
 	 * room's, whose head the record moves as a live one does. Memberships keep a room's member list current; a
 	 * listing's members already cover the ones at or below its head.
 	 */
-	private installPage(result: JsonObject, room?: RoomState): void {
+	private installPage(result: JsonObject, room?: RoomState, kept = false): void {
 		// `~private` messages are never installed (Appendix A.1), from history either.
 		const page = Array.isArray(result.messages)
 			? { ...result, messages: result.messages.filter((message) => !(isJsonObject(message) && isIdentity(message.from) && message.from.user_id === '~private')) }
@@ -4403,7 +4996,8 @@ export class ChatClient {
 		for (const record of [...records.messages, ...records.embedded, ...records.reactions]) this.noteRecorded(record.from, record.log_id);
 		for (const record of records.memberships) this.noteRecorded(record.user, record.log_id);
 		const retained = room
-			? (record: { log_id: string }) => room.floor === undefined || compareLogIds(record.log_id, room.floor) >= 0
+			// A page this device kept (`olderSource`) may reach below the floor: history only it has, all of it.
+			? (record: { log_id: string }) => kept || room.floor === undefined || compareLogIds(record.log_id, room.floor) >= 0
 			: (record: { room_id?: string; log_id: string }) => {
 				const own = record.room_id === undefined ? undefined : this.rooms.get(record.room_id);
 				if (own?.floor !== undefined && compareLogIds(record.log_id, own.floor) < 0) return false;
@@ -4484,6 +5078,11 @@ export class ChatClient {
 		room.floor = effective;
 		room.historyLogId = advertised;
 		this.store.evictBefore(room.id, effective);
+		// What was loaded from below the new floor went with it: what this device keeps of it pages in again from there.
+		if (room.olderBefore !== undefined && compareLogIds(room.olderBefore, effective) < 0) {
+			room.olderBefore = effective;
+			room.hasOlder = false;
+		}
 		const recovery = room.recovery;
 		if (!recovery) {
 			if (this.recoversAutomatically(room) && room.latestLogId !== undefined &&
@@ -4828,9 +5427,11 @@ export class ChatClient {
 	private enqueueRequest<T extends JsonObject = JsonObject>(
 		method: string,
 		params: JsonObject,
-		options: { visible: boolean; allowBeforeAuth: boolean }
+		options: { visible: boolean; allowBeforeAuth: boolean },
+		requestId?: string
 	): OperationHandle<T> {
-		const id = makeRequestId(method);
+		// The same request again (§1.2), unless it is still waiting for its answer here.
+		const id = requestId !== undefined && !this.requests.has(requestId) ? requestId : makeRequestId(method);
 		const held = this.heldBack(method, params);
 		if (held) return rejectedHandle<T>(method, held, id);
 		let resolvePromise!: (result: T) => void;
@@ -4886,7 +5487,7 @@ export class ChatClient {
 			this.requests.delete(id);
 			// One that never went out (no connection ready for it) is not out at all, nor can it have been applied.
 			request.reject(request.sentConnection === undefined
-				? new Error(`Not connected in time; ${request.method} request not sent. Please retry`)
+				? new ConnectionLost(`Not connected in time; ${request.method} request not sent. Please retry`, false)
 				: new RequestTimeout(request.method));
 			this.emit();
 		}, REQUEST_TIMEOUT_MS);
@@ -4941,8 +5542,8 @@ export class ChatClient {
 		this.cancelPasskey();
 		for (const request of this.requests.values()) {
 			clearTimeout(request.timer);
-			request.reject(new Error(requests ?? (request.sentConnection === undefined
-				? 'Connection closed; not sent. Please retry' : 'Connection closed; delivery is uncertain. Please retry')));
+			request.reject(requests !== undefined ? new Error(requests) : request.sentConnection === undefined
+				? new ConnectionLost('Connection closed; not sent. Please retry', false) : new ConnectionLost('Connection closed; delivery is uncertain. Please retry', true));
 		}
 		this.requests.clear();
 		this.historyQueue.dropHeld(reason);
@@ -4968,6 +5569,7 @@ export class ChatClient {
 		this.passkeyRequired = false;
 		this.signedInWith = undefined;
 		this.addedMethods = new Set();
+		this.dropHeldMutes();
 		this.error = undefined;
 		this.disconnectedAt = undefined;
 		this.retryingSince = undefined;
@@ -4982,7 +5584,7 @@ export class ChatClient {
 		this.typing.clear();
 	}
 
-	/** The next socket couldn't be made, for `message` (`Transport.connectNow`); a reconnect follows while running. */
+	/** The next socket couldn’t be made, for `message` (`Transport.connectNow`); a reconnect follows while running. */
 	private handleConnectionFailure(message: string): void {
 		this.error = message;
 		if (this.running) {
@@ -5149,8 +5751,8 @@ function isSignInMethod(method: string | null): method is SignInMethod {
 /** The history queue's key for the joined rooms' log (`history` without `room_id`, §4.3), which no room's id is. */
 const JOINED_LOG = '';
 
-/** The proposals a sign-in link can approve, either of which a server's approval takes (§4.11.3). */
-const PROPOSAL_SCHEMES: ProposalScheme[] = ['email', 'external'];
+/** The proposals a sign-in link can approve (§4.11.3). */
+const PROPOSAL_SCHEMES: ProposalScheme[] = ['email'];
 
 /**
  * What a link of no proposal made here signed in or added with, of the
@@ -5168,56 +5770,46 @@ const NOT_APRON = 'This address answered, but not as an Apron server. Check the 
 
 /** The error for a proposal to a server that doesn’t offer its scheme. */
 const NOT_OFFERED: Record<ProposalScheme, string> = {
-	email: 'This server does not support email sign-in',
-	external: 'This server does not support external sign-in'
+	email: 'This server doesn’t support email sign-in'
 };
+const EXTERNAL_NOT_OFFERED = 'This server doesn’t support external sign-in';
+const EXTERNAL_TOO_OLD = 'This server uses an older external sign-in that this app doesn’t support. Sign in another way, or ask the server’s admin to update it.';
 
-/** A sign-in proposal on a connection of its own (§4.11.1); `page` is an external one's, which shows its code. */
+/**
+ * Said with a code refused on another connection than the one that proposed
+ * it: a server from before an approval's `state` (§4.11.2) takes a short
+ * code only on that one, though its link works anywhere.
+ */
+const CODE_ELSEWHERE_HINT = 'On some servers a code works only in the window that asked for it: use the link in the email, or send a new code.';
+
+/** A refused code's error (`denied`, -32001) with `CODE_ELSEWHERE_HINT` after what the server said, and as its `hint`; any other error as it is. */
+function refusedElsewhere(cause: unknown): unknown {
+	if (!(cause instanceof Error) || (cause as RpcFailure).code !== -32001) return cause;
+	const said = cause.message.trim();
+	const message = said ? `${/[.!?…]$/.test(said) ? said : `${said}.`} ${CODE_ELSEWHERE_HINT}` : CODE_ELSEWHERE_HINT;
+	return Object.assign(new Error(message, { cause }), { code: -32001, hint: CODE_ELSEWHERE_HINT });
+}
+
+/** An email sign-in proposal on a connection of its own (§4.11.1). */
 interface SignInProposal {
+	/** The connection that proposed it, or the one opened since for its code. */
 	connection: SignInConnection;
 	scheme: ProposalScheme;
+	/** The server it was proposed to. */
+	url: string;
 	state: string;
 	email?: string;
-	page?: string;
 	proposed: boolean;
+	/** Epoch milliseconds after which its code is given up (`PROPOSAL_MS`). */
+	expires: number;
+	/** A fresh connection for its code is being opened (`reopenProposal`). */
+	reopening?: Promise<SignInConnection>;
+	/** Its code goes on a connection opened since (`reopenProposal`), not the one that proposed it. */
+	reopened?: boolean;
 }
 
 function signInCodeOf(proposal: SignInProposal): NonNullable<ClientSnapshot['signInCode']> {
-	return {
-		scheme: proposal.scheme, url: proposal.connection.url,
-		...(proposal.email !== undefined ? { email: proposal.email } : {}), ...(proposal.page !== undefined ? { page: proposal.page } : {})
-	};
-}
-
-/**
- * Sends a proposal (§4.11.1) with `state` through `send`, and reads its
- * result: for `external`, the page to open, which must be one a client may
- * open (§4.11.5). A `return_url` the server refuses, on an origin it doesn't
- * trust, is a rejected value, `invalid_params` (§1.1): it is dropped and the
- * proposal sent again without it, so its page shows a code to type instead
- * (`returns` false). Nothing else in the proposal is the client's to get
- * wrong. Any other refusal, `denied` included (a proposal the server doesn't
- * allow, such as past a limit), is the answer: a retry would only replace the
- * connection's proposal (§4.11.1), count against the limits, and hide why.
- */
-async function proposeWith(
-	scheme: ProposalScheme, params: JsonObject, state: string, send: (request: JsonObject) => Promise<JsonObject>
-): Promise<{ page?: string; returns: boolean }> {
-	const { return_url: returnUrl, ...rest } = params;
-	let returns = typeof returnUrl === 'string';
-	let result: JsonObject;
-	try {
-		result = await send({ scheme, ...params, state });
-	} catch (cause) {
-		const code = (cause as RpcFailure).code;
-		if (!returns || code !== -32602) throw cause;
-		returns = false;
-		result = await send({ scheme, ...rest, state });
-	}
-	if (scheme !== 'external') return { returns: false };
-	const page = signInPageUrl(result.url);
-	if (!page) throw new Error(typeof result.url === 'string' ? 'The server’s sign-in page isn’t a secure web address, so it wasn’t opened' : 'The server gave no sign-in page to open');
-	return { page, returns };
+	return { scheme: proposal.scheme, url: proposal.url, ...(proposal.email !== undefined ? { email: proposal.email } : {}) };
 }
 
 /** A passkey challenge the server issued (`begin`, §4.10). */

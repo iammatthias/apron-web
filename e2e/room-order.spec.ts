@@ -22,8 +22,7 @@ const nextFrame = (page: Page) => page.evaluate(() => new Promise((done) => requ
  */
 async function draggable(page: Page): Promise<void> {
 	const rooms = page.getByRole('complementary', { name: 'Rooms' });
-	await expect(rooms.locator('.ap-roomlist[data-reorderable]').first()).toBeAttached({ timeout: 10_000 });
-	await expect(rooms.locator('.ap-roomlist:not([data-reorderable])')).toHaveCount(0);
+	await expect(rooms.getByTestId('room-list').locator('.ap-roomlist[data-reorderable]')).toBeAttached({ timeout: 10_000 });
 }
 
 /**
@@ -32,10 +31,15 @@ async function draggable(page: Page): Promise<void> {
  */
 async function openGeneral(preview: Preview): Promise<void> {
 	await preview.open('#room=general');
-	await expect(preview.page.getByTestId('other-threads')).toBeAttached();
+	await settled(preview.page);
+}
+
+/** Waits until general's sidebar holds still (`openGeneral`), as after rooms have moved. */
+async function settled(page: Page): Promise<void> {
+	await expect(page.getByTestId('other-threads')).toBeAttached();
 	// And the rows they bring have grown into place: the rooms hold still from one look to the next.
-	const rooms = preview.page.getByRole('complementary', { name: 'Rooms' });
-	await draggable(preview.page);
+	const rooms = page.getByRole('complementary', { name: 'Rooms' });
+	await draggable(page);
 	let last = '';
 	await expect.poll(async () => {
 		const now = JSON.stringify(await rooms.evaluate((side) => [...side.querySelectorAll('button[data-room]')].map((row) => Math.round(row.getBoundingClientRect().top))));
@@ -52,11 +56,10 @@ async function middle(page: Page, room: string): Promise<{ x: number; y: number;
 
 /**
  * Lifts engineering, just below general's threads, held in the middle of the sidebar (scrolled there if it scrolls) and
- * let go where it was: the threads fold away above it as it lifts, and come back as it's dropped.
+ * let go where it was: the threads fold away above it as it lifts, and come back as it's dropped. General is open (`openGeneral`).
  */
-async function liftBelowThreads(preview: Preview): Promise<void> {
-	const page = preview.page;
-	await openGeneral(preview);
+async function liftBelowThreads(page: Page): Promise<void> {
+	await settled(page);
 	await row(page, 'engineering').evaluate((button) => button.scrollIntoView({ block: 'center' }));
 	const from = await middle(page, 'engineering');
 	const held = page.locator(`#${CARRIED_ID} button[data-room]`);
@@ -81,69 +84,72 @@ async function liftBelowThreads(preview: Preview): Promise<void> {
 test.describe('room order, with a mouse', () => {
 	test.use(DEVICES.desktop);
 
-	test('a room dragged by any part of its row lands where it’s let go, every room’s threads folded away while it’s carried', async ({ preview, page }) => {
+	test('a room dragged or carried away from the list lands where it’s let go, or at the end it’s nearest; one lifted and let go where it was, or pressed without a left-button drag, stays where it was; Alt+↑ and Alt+↓ move it, and a click opens it', async ({ preview, page }) => {
 		await openGeneral(preview);
-		expect(await order(page)).toEqual(['general', 'engineering']);
-		await expect(threadLists(page)).toHaveCount(1);
-		// From the row's very edge, not its name.
-		const edge = (await row(page, 'engineering').boundingBox())!;
-		await page.mouse.move(edge.x + 4, edge.y + 4);
-		await page.mouse.down();
-		await page.mouse.move(edge.x + 4, edge.y - 10, { steps: 4 });
-		await expect(threadLists(page)).toHaveCount(0);
-		const to = await middle(page, 'general');
-		await page.mouse.move(to.x, to.top + 4, { steps: 10 });
-		// General makes way for it before it's let go.
-		await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
-		await page.mouse.up();
-		await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
-		// The threads come back, and the open room stays open: a drag isn't a pick.
-		await expect(threadLists(page)).toHaveCount(1);
-		await expect(preview.heading()).toHaveText('general');
-	});
-
-	test('a room carried away from the list stays in its column, landing at the end it’s nearest, the keyboard back on it', async ({ preview, page }) => {
-		await openGeneral(preview);
-		await row(page, 'general').focus();
-		const from = await middle(page, 'general');
-		const rowHeight = (await row(page, 'general').boundingBox())!.height;
-		await page.mouse.move(from.x, from.y);
-		await page.mouse.down();
-		await page.mouse.move(from.x, from.y + 12, { steps: 3 });
-		// Its copy is just its row, the threads it had left behind.
-		await expect(page.locator(`#${CARRIED_ID}`)).toBeAttached();
-		expect(Math.abs((await page.locator(`#${CARRIED_ID}`).boundingBox())!.height - rowHeight)).toBeLessThanOrEqual(0.5);
-		// Far off to the right of the sidebar and below the list: the room keeps to the list's column and its end.
-		await page.mouse.move(700, 600, { steps: 10 });
-		await expect.poll(async () => {
-			const list = (await page.getByTestId('room-list').boundingBox())!;
-			const carried = (await page.locator(`#${CARRIED_ID}`).boundingBox())!;
-			return Math.abs(carried.x - list.x) <= 1 && carried.y + carried.height <= list.y + list.height + 1;
-		}).toBe(true);
-		await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
-		await page.mouse.up();
-		await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
-		await expect(threadLists(page)).toHaveCount(1);
-		await expect(row(page, 'general')).toBeFocused();
-	});
-
-	test('a room lifted and let go where it was, or pressed without a left-button drag, stays where it was; Alt+↑ and Alt+↓ move it, and a click opens it', async ({ preview, page }) => {
-		// It opens general itself; the steps after it carry on in the same sidebar.
-		await test.step('a room just below the open room’s threads stays under the pointer as they fold away, and where it’s let go as they come back', async () => {
-			await liftBelowThreads(preview);
+		// Each drag moves general below engineering; Alt+↑ (a step below) puts it back for the next.
+		const putBack = async () => {
+			await row(page, 'general').focus();
+			await page.keyboard.press('Alt+ArrowUp');
+			await expect.poll(() => order(page)).toEqual(['general', 'engineering']);
+		};
+		await test.step('a room dragged by any part of its row lands where it’s let go, every room’s threads folded away while it’s carried', async () => {
+			expect(await order(page)).toEqual(['general', 'engineering']);
+			await expect(threadLists(page)).toHaveCount(1);
+			// From the row's very edge, not its name.
+			const edge = (await row(page, 'engineering').boundingBox())!;
+			await page.mouse.move(edge.x + 4, edge.y + 4);
+			await page.mouse.down();
+			await page.mouse.move(edge.x + 4, edge.y - 10, { steps: 4 });
+			await expect(threadLists(page)).toHaveCount(0);
+			const to = await middle(page, 'general');
+			await page.mouse.move(to.x, to.top + 4, { steps: 10 });
+			// General makes way for it before it's let go.
+			await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
+			await page.mouse.up();
+			await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
+			// The threads come back, and the open room stays open: a drag isn't a pick.
+			await expect(threadLists(page)).toHaveCount(1);
+			await expect(preview.heading()).toHaveText('general');
 		});
-		await test.step('a room below the open room’s threads, lifted and let go where it was, stays where it was', async () => {
+		await putBack();
+		await test.step('a room carried away from the list stays in its column, landing at the end it’s nearest, the keyboard back on it', async () => {
+			await settled(page);
+			await row(page, 'general').focus();
+			const from = await middle(page, 'general');
+			const rowHeight = (await row(page, 'general').boundingBox())!.height;
+			await page.mouse.move(from.x, from.y);
+			await page.mouse.down();
+			await page.mouse.move(from.x, from.y + 12, { steps: 3 });
+			// Its copy is just its row, the threads it had left behind.
+			await expect(page.locator(`#${CARRIED_ID}`)).toBeAttached();
+			expect(Math.abs((await page.locator(`#${CARRIED_ID}`).boundingBox())!.height - rowHeight)).toBeLessThanOrEqual(0.5);
+			// Far off to the right of the sidebar and below the list: the room keeps to the list's column and its end.
+			await page.mouse.move(700, 600, { steps: 10 });
+			await expect.poll(async () => {
+				const list = (await page.getByTestId('room-list').boundingBox())!;
+				const carried = (await page.locator(`#${CARRIED_ID}`).boundingBox())!;
+				return Math.abs(carried.x - list.x) <= 1 && carried.y + carried.height <= list.y + list.height + 1;
+			}).toBe(true);
+			await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
+			await page.mouse.up();
+			await expect.poll(() => order(page)).toEqual(['engineering', 'general']);
+			await expect(threadLists(page)).toHaveCount(1);
+			await expect(row(page, 'general')).toBeFocused();
+		});
+		await putBack();
+		await test.step('a room just below the open room’s threads stays under the pointer as they fold away, and where it’s let go as they come back', async () => {
+			await liftBelowThreads(page);
+		});
+		await test.step('a private room doesn’t lift: Private is in order of activity', async () => {
 			const privateRooms = page.getByTestId('private-list').locator('button[data-room]');
 			const before = await privateRooms.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.room));
 			const first = (await privateRooms.first().boundingBox())!;
 			await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
 			await page.mouse.down();
-			// The threads above it fold away as it lifts, moving the rows under a pointer that stays put.
-			await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2 + 12, { steps: 3 });
-			await expect(threadLists(page)).toHaveCount(0);
-			await page.waitForTimeout(300);
-			await page.mouse.up();
+			await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2 + 60, { steps: 6 });
 			await expect(threadLists(page)).toHaveCount(1);
+			await expect(page.locator(`#${CARRIED_ID}`)).toHaveCount(0);
+			await page.mouse.up();
 			expect(await privateRooms.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.room))).toEqual(before);
 		});
 		await test.step('pressing a thread and moving doesn’t carry its room', async () => {
@@ -246,7 +252,8 @@ test.describe('room order, in a window with the sidebar scrolled past the open r
 	test.use({ viewport: { width: 1280, height: 260 } });
 
 	test('a room just below them stays under the pointer as they fold away, and where it’s let go as they come back', async ({ preview, page }) => {
-		await liftBelowThreads(preview);
+		await openGeneral(preview);
+		await liftBelowThreads(page);
 	});
 });
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { childRooms, DEFAULT_ROOM_ID, topLevelRooms, type ChatClient, type ClientSnapshot } from './client';
-import { FakeSocket, quiet, settle, startClient, type ClientHarness } from '$lib/test/client';
+import { FakeSocket, quiet, settle, startClient, type ClientHarness, afterBackoff } from '$lib/test/client';
 import { bounds } from '$lib/test/client-history';
 
 /**
@@ -32,7 +32,7 @@ const room = (id: string) => snapshot.rooms.find((candidate) => candidate.id ===
 
 async function authenticate(caps: string[]): Promise<void> {
 	socket.open();
-	socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: caps } });
+	socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: caps } });
 	await socket.reply('auth', { you: { user_id: 'guest_1', name: 'Guest' } });
 }
 
@@ -44,7 +44,7 @@ function reconnect(): void {
 describe('the joined set (cap rooms)', () => {
 	it('lists the joined rooms with their members right behind auth, threads included, then follows room_update', async () => {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		// Auth is a barrier (§3.2): the listing goes out before its result.
 		expect(socket.sent.map((frame) => frame.method)).toEqual(['auth', 'room_list']);
 		expect(socket.request('room_list').params).toEqual({ filter: 'joined', members: true });
@@ -83,7 +83,7 @@ describe('the joined set (cap rooms)', () => {
 		await authenticate(['rooms']);
 		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }, { room_id: 'ops', title: 'Ops' }] });
 		socket.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		socket = FakeSocket.latest();
 		await authenticate(['rooms']);
 		expect(snapshot.rooms).toEqual([]);
@@ -141,7 +141,7 @@ describe('the joined set (cap rooms)', () => {
 
 	it('keeps a failed auth\'s word and shows no rooms, whether the listing behind it is denied or answered', async () => {
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		socket.receive({ id: socket.request('auth').id, error: { code: -32001, message: 'Guests are not accepted right now' } });
 		await settle();
 		// Denied, as the requests behind a failed auth are (§3.2): the listing's own error is not reported.
@@ -156,7 +156,7 @@ describe('the joined set (cap rooms)', () => {
 		client.retryNow();
 		socket = FakeSocket.latest();
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		socket.receive({ id: socket.request('auth').id, error: { code: -32001, message: 'Guests are not accepted right now' } });
 		await settle();
 		socket.receive({ id: socket.request('room_list').id, result: { joined: [{ room_id: 'general', title: 'General' }] } });
@@ -232,7 +232,7 @@ describe('transient notices', () => {
 		expect(snapshot.users['~private']).toBeUndefined();
 		// Kept through a reconnect, for the session.
 		socket.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		socket = FakeSocket.latest();
 		await authenticate(['rooms']);
 		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }] });
@@ -242,7 +242,7 @@ describe('transient notices', () => {
 	it('shows a welcome sent before auth in the first room, and lets the next connection\'s welcome replace it', async () => {
 		const welcome = (text: string) => ({ method: 'message', params: { from: { user_id: '~private', name: 'Only you' }, body: { text } } });
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		// Notifications may come before auth (§3.2); with no room yet, it waits for one (Appendix B).
 		socket.receive(welcome('Guests can read along.'));
 		await socket.reply('auth', { you: { user_id: 'guest_1', name: 'Guest' } });
@@ -252,14 +252,31 @@ describe('transient notices', () => {
 		expect(texts()).toEqual(['Guests can read along.', 'A command reply']);
 		// The server sends its welcome on every connection: the new one replaces the old.
 		socket.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		socket = FakeSocket.latest();
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		socket.receive(welcome('Guests can read along, again.'));
 		await socket.reply('auth', { you: { user_id: 'guest_1', name: 'Guest' } });
 		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }] });
 		expect(texts()).toEqual(['A command reply', 'Guests can read along, again.']);
+	});
+
+	it('puts a notice away for the session when dismissed, sending nothing', async () => {
+		await authenticate(['rooms']);
+		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General', latest_log_id: '30' }] });
+		client.notify('general', 'First');
+		client.notify('general', 'Second');
+		const [first] = room('general')!.notices;
+		const sent = socket.sent.length;
+		client.dismissNotice('general', first.key);
+		expect(room('general')?.notices.map((notice) => notice.body?.text)).toEqual(['Second']);
+		// Again, or in another room, it changes nothing.
+		const before = snapshot;
+		client.dismissNotice('general', first.key);
+		client.dismissNotice('elsewhere', first.key);
+		expect(snapshot).toBe(before);
+		expect(socket.sent).toHaveLength(sent);
 	});
 });
 
@@ -379,13 +396,13 @@ describe('the default room (no cap rooms)', () => {
 	it('lists the joined rooms in its place once a replacing server frame adds cap rooms', async () => {
 		await socket.greet([], { rooms: false });
 		expect(ids()).toEqual([DEFAULT_ROOM_ID]);
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		expect(socket.request('room_list').params).toEqual({ filter: 'joined', members: true });
 		await socket.reply('room_list', { joined: [{ room_id: 'general', title: 'General' }] });
 		expect(ids()).toEqual(['general']);
 		expect(snapshot.activeRoom).toBe('general');
 		// Frames that add nothing ask nothing again.
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		expect(socket.sent.filter((frame) => frame.method === 'room_list')).toHaveLength(1);
 	});
 });
@@ -535,7 +552,7 @@ describe('listing rooms to join as the session starts', () => {
 		expect(listings()).toBe(1);
 		reconnect();
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		await socket.reply('auth', { you: { user_id: 'guest_1', name: 'Guest' } });
 		await socket.reply('room_list', { joined: [{ room_id: 'general', log_id: '10', title: 'General' }, { room_id: 'ops', log_id: '12', title: 'Ops' }] });
 		// On the new connection: joined since the last listing, so it is listed again.
@@ -552,7 +569,8 @@ describe('room records and membership', () => {
 	it('shows a room description and updates it by room_set, as /topic does', async () => {
 		expect(room('general')?.description).toBe('Ops *chatter*');
 		quiet(client.updateRoom('general', { description: 'Deploys only' }));
-		expect(socket.request('room_set').params).toEqual({ room_id: 'general', title: 'General', description: 'Deploys only' });
+		// room_set merges (§4.2.4): only the changed field goes.
+		expect(socket.request('room_set').params).toEqual({ room_id: 'general', description: 'Deploys only' });
 		socket.receive({ method: 'room_update', params: { updated: [{ room_id: 'general', log_id: '11', title: 'General', description: 'Deploys only' }] } });
 		expect(room('general')?.description).toBe('Deploys only');
 		// An empty description is none.
@@ -569,9 +587,9 @@ describe('room records and membership', () => {
 		quiet(client.createRoom({ title: 'Oops', private: true }));
 		socket.receive({ method: 'room_update', params: { joined: [{ room_id: 's2', log_id: '21', title: 'Oops' }] } });
 		expect(room('s2')?.private).toBeUndefined();
-		// Updates never send `private`: omitted, it is kept (§4.2.4).
+		// Updates never send `private`, nor any other field they leave as it is: omitted, it is kept (§4.2.4).
 		quiet(client.updateRoom('s1', { title: 'Secret 2' }));
-		expect(socket.request('room_set').params).toEqual({ room_id: 's1', title: 'Secret 2', description: 'Just us' });
+		expect(socket.request('room_set').params).toEqual({ room_id: 's1', title: 'Secret 2' });
 		// A thread is created without it, and takes its parent's.
 		quiet(client.createRoom({ parentRoomId: 's1', title: 'Plans' }));
 		expect(socket.request('room_set').params).toEqual({ parent_room_id: 's1', title: 'Plans' });
@@ -631,7 +649,7 @@ describe('room records and membership', () => {
 		// Your own join and leave are unaffected, and a new server frame tries again.
 		quiet(client.leaveRoom('general'));
 		expect(socket.request('room_leave').params).toEqual({ room_id: 'general' });
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms'] } });
 		expect(snapshot.memberChangesUnsupported).toBeUndefined();
 	});
 
@@ -640,7 +658,7 @@ describe('room records and membership', () => {
 		expect(client.message('50')).toBeUndefined();
 		expect(room('general')?.notices.map((notice) => notice.body?.text)).toEqual(['Just you']);
 		// Nor one in a history page.
-		socket.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: ['rooms', 'history'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: ['rooms', 'history'] } });
 		socket.receive({ method: 'room_update', params: { joined: [{ room_id: 'ops', log_id: '80', title: 'Ops', latest_log_id: '82', history_log_id: '80' }] } });
 		const request = socket.request('history');
 		socket.receive({ id: request.id, result: { messages: [

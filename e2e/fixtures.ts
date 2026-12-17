@@ -1,4 +1,4 @@
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test';
 import type { PreviewKnobs } from '../src/lib/preview/memory-server';
 import { NARROW_MAX, NOW, VIEWPORTS } from '../scripts/qa/lib/helpers.js';
 import { OFFSITE, mockServer, type MockOptions } from './mock-server';
@@ -27,16 +27,36 @@ type Fixtures = {
 export const test = base.extend<Fixtures>({
 	knobs: [{}, { option: true }],
 	preview: async ({ page, knobs }, use) => {
-		await use(new Preview(page, knobs));
+		const preview = new Preview(page, knobs);
+		await use(preview);
+		await preview.letGoOfScripts();
 	}
 });
 
 /** The app on `/__preview`, and the in-memory server behind it. */
 export class Preview {
+	#routesScripts = false;
+
 	constructor(
 		readonly page: Page,
 		private readonly knobs: PreviewKnobs
 	) {}
+
+	/**
+	 * Routes the app's own scripts (`/_app/immutable/`) through `handle`, which may read each before the page gets it
+	 * (`route.fetch`). As the test ends, one may still be on its way (the background prefetch's, say), and the page
+	 * closing takes its response away: routed on the context, apart from the page's own routes, these are let go of
+	 * then (`letGoOfScripts`), rather than failing a test that has passed.
+	 */
+	async routeScripts(handle: (route: Route) => Promise<void>): Promise<void> {
+		this.#routesScripts = true;
+		await this.page.context().route('**/_app/immutable/**/*.js', handle);
+	}
+
+	/** Lets go of the scripts still on their way through `routeScripts`, once the test is over. */
+	async letGoOfScripts(): Promise<void> {
+		if (this.#routesScripts) await this.page.context().unrouteAll({ behavior: 'ignoreErrors' });
+	}
 
 	/**
 	 * Opens the preview (with `fragment`, e.g. `#room=engineering`) at the QA suites' fixed clock, with the
@@ -57,7 +77,7 @@ export class Preview {
 
 	/**
 	 * Opens the app's own route, `/` (with `fragment`), against `mockServer` (a scripted backend offering guests,
-	 * passkeys and email), and waits until it is connected as a guest.
+	 * passkeys, email and tokens), and waits until it is connected as a guest.
 	 */
 	async openRoot(options: MockOptions = {}, fragment = ''): Promise<void> {
 		const base = process.env.E2E_URL;
@@ -68,6 +88,22 @@ export class Preview {
 		await expect(this.page.getByTestId('connection-status')).toHaveText('Connected');
 	}
 
+	/**
+	 * Waits until the app's service worker has cached its files and controls this page, as it does for anyone whose
+	 * page has settled: what the page loads on demand (a dialog, a menu) then comes from that cache with no network, and
+	 * a reload opens with none. Wait for it before going offline. `serviceWorker.ready` alone isn't enough: it settles
+	 * as the worker starts activating, before it takes over this page, and until then the page's own fetches go to the
+	 * network. A first visit's worker is still caching for a moment after the page shows (longer on a busy machine),
+	 * and going offline meanwhile fails its install, leaving nothing cached.
+	 */
+	async cachedForOffline(): Promise<void> {
+		await this.page.evaluate(() => new Promise<void>((resolve) => {
+			const worker = navigator.serviceWorker;
+			if (worker.controller) return resolve();
+			worker.addEventListener('controllerchange', () => resolve(), { once: true });
+		}));
+	}
+
 	/** Under 720px the app shows one pane at a time. */
 	get narrow(): boolean {
 		return (this.page.viewportSize()?.width ?? 1280) < NARROW_MAX;
@@ -75,6 +111,15 @@ export class Preview {
 
 	composer(): Locator {
 		return this.page.getByRole('textbox', { name: 'Message', exact: true });
+	}
+
+	/**
+	 * Waits until the composer's picker offers `name` first, which Tab or Enter then takes, as the viewer sees it before
+	 * pressing one. The picker is on-demand code (`autocompletePicker`): until it shows, those keys are the field's
+	 * (Tab moves on, Enter sends), as nothing on screen says otherwise.
+	 */
+	async suggests(name: string | RegExp): Promise<void> {
+		await expect(this.page.getByTestId('mention-picker').getByRole('option').first()).toHaveText(name);
 	}
 
 	/** The open pane's heading (the room's title; a thread's is `Room › Thread`). The first: messages have headings too. */
@@ -104,12 +149,22 @@ export class Preview {
 		return found!;
 	}
 
+	/** Someone else changes a room's or thread's description, delivered live. */
+	describe(room: string, description: string): Promise<void> {
+		return this.page.evaluate(([room, description]) => (window as any).__apronPreview.describe(room, description), [room, description] as const);
+	}
+
 	/** Someone else posts a message, delivered live. Returns its `message_id`. */
 	post(room: string, from: string, body: string | Record<string, unknown>, fields: Record<string, unknown> = {}): Promise<string> {
 		return this.page.evaluate(
 			([room, from, body, fields]) => (window as any).__apronPreview.post(room, from, body, fields) as string,
 			[room, from, body, fields] as const
 		);
+	}
+
+	/** Its sender saves a message again with a new body (§4.4), delivered live. */
+	edit(messageId: string, body: string | Record<string, unknown>): Promise<void> {
+		return this.page.evaluate(([id, body]) => (window as any).__apronPreview.edit(id, body), [messageId, body] as const);
 	}
 
 	/**
@@ -138,6 +193,15 @@ export class Preview {
 	/** Ends a live text: the snapshot that finishes it follows. */
 	liveEnd(embedId: string): Promise<void> {
 		return this.page.evaluate((embedId) => (window as any).__apronPreview.liveEnd(embedId), embedId);
+	}
+
+	/**
+	 * Answers the requests adding others that the `holdJoins` knob held (the memory server's `releaseJoins`), once one
+	 * is held: with a round trip played (`rttMs`), the request may still be on its way, and so would the answer be.
+	 */
+	async releaseJoins(): Promise<void> {
+		await expect.poll(() => this.page.evaluate(() => (window as any).__apronPreview.heldJoinCount as number), { message: 'no request adding others was held' }).toBeGreaterThan(0);
+		await this.page.evaluate(() => (window as any).__apronPreview.releaseJoins());
 	}
 
 	/** Someone else sets their complete reaction set on a message (§4.7), delivered live. */

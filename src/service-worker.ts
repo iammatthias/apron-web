@@ -6,6 +6,8 @@ import { base, build, files, prerendered, version } from '$service-worker';
 import { setAppBadge, type BadgeNavigator } from '$lib/ui/notifications';
 import { loadEnabledPushIds, loadShownMarks, markRegisterAgain, markShown } from '$lib/ui/push-store';
 import { loadRoomTitles } from '$lib/ui/push-titles';
+import { pageWithin } from '$lib/ui/sw-page';
+import { precache } from '$lib/ui/sw-precache';
 import { anyWindowVisible, appWindows, askTab, handleClick, handlePush, handleSubscriptionChange, isNewerMessage } from '$lib/ui/sw-handlers';
 
 /**
@@ -29,10 +31,14 @@ const ARCHIVE_PAGE = `${base}/archive`;
 /** A font a theme carries (fonts.css), which loads only for a theme that uses it. */
 const isFont = (path: string) => path.endsWith('.woff2');
 /**
- * Static files the app itself never loads: the link preview's image (`og.png`, for other sites' crawlers) and
- * `robots.txt`. And the preview's page (`/__preview`), which only a preview build has, for its tests.
+ * Static files the app itself never loads: the link preview's image (`og.png`, for other sites' crawlers),
+ * `robots.txt`, and the client ID metadata document (for servers, `$lib/ui/sign-in-page`). The page a sign-in page
+ * sends the user back to (`/signed-in/`), which is only of use online. And the preview's page (`/__preview`), which
+ * only a preview build has, for its tests.
  */
-const NOT_THE_APPS = new Set([`${base}/og.png`, `${base}/robots.txt`, `${base}/__preview`]);
+const NOT_THE_APPS = new Set([
+	`${base}/og.png`, `${base}/robots.txt`, `${base}/client-metadata.json`, `${base}/signed-in`, `${base}/signed-in/`, `${base}/__preview`
+]);
 /**
  * `version.json` is left out: it must always come from the network to tell a deploy happened. So are the fonts:
  * installing each for everyone would download the themes' fonts whatever the theme. One is kept once a theme loads it.
@@ -40,20 +46,49 @@ const NOT_THE_APPS = new Set([`${base}/og.png`, `${base}/robots.txt`, `${base}/_
 const ASSETS = new Set([...build, ...files, ...prerendered].filter((path) => !path.endsWith('/_app/version.json') && !isFont(path) && !NOT_THE_APPS.has(path)));
 
 sw.addEventListener('install', (event) => {
-	// Take over right away: older tabs keep finding their files in the older caches.
-	event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([...ASSETS])).then(() => sw.skipWaiting()));
+	event.waitUntil((async () => {
+		const cache = await caches.open(CACHE);
+		const older = await Promise.all((await olderCaches()).map((key) => caches.open(key)));
+		try {
+			// Only what this deploy changed comes from the network (see `precache`): a returning visitor already has the
+			// rest. Low priority: the page open as this installs (a first visit, or a deploy) fetches its own chunks,
+			// avatars and images first, rather than queued behind these.
+			await precache(ASSETS, {
+				immutable: (path) => path.startsWith(`${base}/_app/immutable/`),
+				previous: async (path) => {
+					for (const kept of older) {
+						const response = await kept.match(path);
+						if (response) return response;
+					}
+					return undefined;
+				},
+				fetch: (path, headers) => fetch(new Request(new URL(path, sw.location.origin), { priority: 'low', headers })),
+				put: (path, response) => cache.put(path, response)
+			});
+		} catch (error) {
+			// A cache left half filled would pass for this deploy's: the next try starts afresh.
+			await caches.delete(CACHE);
+			throw error;
+		}
+		// Take over right away: older tabs keep finding their files in the older caches.
+		await sw.skipWaiting();
+	})());
 });
 
 sw.addEventListener('activate', (event) => {
 	event.waitUntil((async () => {
-		// Deploy versions are timestamps: newest first, drop all but the last few.
-		const older = (await caches.keys())
-			.filter((key) => key.startsWith(PREFIX) && key !== CACHE)
-			.sort((a, b) => Number(b.slice(PREFIX.length)) - Number(a.slice(PREFIX.length)));
-		await Promise.all(older.slice(KEEP - 1).map((key) => caches.delete(key)));
+		// Drop all but the last few deploys.
+		await Promise.all((await olderCaches()).slice(KEEP - 1).map((key) => caches.delete(key)));
 		await sw.clients.claim();
 	})());
 });
+
+/** The caches older deploys left, newest first: deploy versions are timestamps. */
+async function olderCaches(): Promise<string[]> {
+	return (await caches.keys())
+		.filter((key) => key.startsWith(PREFIX) && key !== CACHE)
+		.sort((a, b) => Number(b.slice(PREFIX.length)) - Number(a.slice(PREFIX.length)));
+}
 
 sw.addEventListener('fetch', (event) => {
 	const request = event.request;
@@ -61,12 +96,12 @@ sw.addEventListener('fetch', (event) => {
 	const url = new URL(request.url);
 	if (url.origin !== sw.location.origin) return;
 
-	// The page itself comes from the network, so a reload always gets the latest deploy; offline, the cached one,
-	// this deploy's first. Only the app's own pages: a backend's on this origin (its files, live text) offline is
-	// the browser's own error, not the chat.
+	// The page itself comes from the network, so a reload always gets the latest deploy; offline, or on a connection
+	// too bad to answer in a moment (`pageWithin`), the cached one, this deploy's first. Only the app's own pages: a
+	// backend's on this origin (its files, live text) offline is the browser's own error, not the chat.
 	if (request.mode === 'navigate') {
 		const page = offlinePage(url.pathname);
-		if (page) event.respondWith(fetch(request).catch(async () => (await cachedPage(page)) ?? Response.error()));
+		if (page) event.respondWith(pageWithin(fetch(request), () => cachedPage(page)));
 		return;
 	}
 

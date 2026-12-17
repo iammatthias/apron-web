@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StoreChange } from '$lib/protocol/reducer';
 import type { MessageRecord } from '$lib/protocol/types';
 import { readKept } from '$lib/test/kept-history';
-import { deleteHistory, HistoryGone, HistoryMissing, historyName, listHistories, openHistory, pageHistory, pruneHistory, readHistory, scanMessages, writeHistory, type Databases, type HistoryWrite } from './history-db';
+import { deleteHistory, findMessages, HistoryGone, HistoryMissing, historyName, listHistories, openHistory, pageHistory, pruneHistory, readHistory, scanMessages, writeHistory, type Databases, type HistoryWrite } from './history-db';
 
 const SERVER = 'wss://chat.example/';
 const day = 24 * 60 * 60 * 1000;
@@ -45,35 +45,61 @@ describe('writeHistory', () => {
 		expect((await readKept(db))?.messages).toEqual([]);
 	});
 
-	it('drops what a bound or a rebuild drops, and a rebuild’s sync with it', async () => {
+	it('keeps what lies below a room’s floor, which only this device has, through a bound, a rebuild and a rewrite', async () => {
 		const db = await opened();
 		const membership = { log_id: at(3), room_id: 'general', user: ada, joined: true };
-		const grace = { user_id: 'grace' };
+		const below = { log_id: at(3), message_id: at(3), room_id: 'general', from: ada, emojis: ['👀'] };
+		const above = { log_id: at(1, 1), message_id: at(1), room_id: 'general', from: ada, emojis: ['🎉'] };
 		await writeHistory(db, write({
-			whole: [{
-				room: 'general', messages: [message(at(3)), message(at(1))], memberships: [membership],
-				reactions: [
-					{ log_id: at(3), message_id: at(1), room_id: 'general', from: ada, emojis: ['👍'] },
-					// On the message the bound evicts, logged below it and above.
-					{ log_id: at(3, 1), message_id: at(3), room_id: 'general', from: grace, emojis: ['👀'] },
-					{ log_id: at(1, 1), message_id: at(3), room_id: 'general', from: ada, emojis: ['🎉'] }
-				]
-			}],
+			whole: [{ room: 'general', messages: [message(at(3)), message(at(1))], memberships: [membership], reactions: [below, above] }],
 			rooms: [{ room: 'general', record: { room_id: 'general' }, sync: { id: 'general', checkpoint: at(1) } }]
 		}), new Set());
+		// The server's floor rises past the older message: nothing goes.
 		await writeHistory(db, write({ changes: [{ kind: 'evict', room: 'general', floor: at(2) }] }), new Set(['general']));
 		let kept = await readKept(db);
-		expect(kept?.messages.map((record) => record.message_id)).toEqual([at(1)]);
-		expect(kept?.memberships).toEqual([]);
-		// The set below the bound on a message above it stays; the evicted message's go with it.
-		expect(kept?.reactions.map((set) => set.emojis)).toEqual([['👍']]);
+		expect(kept?.messages.map((record) => record.message_id)).toEqual([at(3), at(1)]);
 
-		await writeHistory(db, write({ changes: [{ kind: 'membership', entry: membership }, { kind: 'clearRoom', room: 'general' }] }), new Set(['general']));
+		// A rebuild from the floor clears what lies above it, and the sync; what lies below stays.
+		await writeHistory(db, write({ changes: [{ kind: 'clearRoom', room: 'general', floor: at(2) }] }), new Set(['general']));
 		kept = await readKept(db);
-		expect(kept?.messages).toEqual([]);
-		expect(kept?.reactions).toEqual([]);
+		expect(kept?.messages.map((record) => record.message_id)).toEqual([at(3)]);
+		expect(kept?.reactions).toEqual([below]);
 		expect(kept?.memberships).toEqual([membership]);
 		expect(kept?.rooms).toEqual([{ room: 'general', record: { room_id: 'general' } }]);
+
+		// Written whole again from the floor: what lies below stays too.
+		await writeHistory(db, write({ whole: [{ room: 'general', floor: Number(at(2)), messages: [message(at(1))], reactions: [], memberships: [] }] }), new Set());
+		expect((await readKept(db))?.messages.map((record) => record.message_id)).toEqual([at(3), at(1)]);
+		// Without a floor (one the server never bounded), all of it is the server's to replace.
+		await writeHistory(db, write({ whole: [{ room: 'general', messages: [message(at(1))], reactions: [], memberships: [] }] }), new Set());
+		expect((await readKept(db))?.messages.map((record) => record.message_id)).toEqual([at(1)]);
+	});
+
+	it('drops a removed user’s messages with every set on them, their sets and memberships, in every room', async () => {
+		const db = await opened();
+		const grace = { user_id: 'grace' };
+		const hers = (id: string, room = 'general'): MessageRecord => ({ ...message(id, id, room), from: grace });
+		const joined = (user: typeof ada, room = 'general') => ({ log_id: at(3), room_id: room, user, joined: true });
+		await writeHistory(db, write({
+			whole: [
+				{
+					room: 'general', messages: [message(at(3, 1)), hers(at(3, 2))], memberships: [joined(ada), joined(grace)],
+					reactions: [
+						{ log_id: at(2), message_id: at(3, 1), room_id: 'general', from: grace, emojis: ['👀'] },
+						{ log_id: at(2, 1), message_id: at(3, 1), room_id: 'general', from: ada, emojis: ['👍'] },
+						{ log_id: at(2, 2), message_id: at(3, 2), room_id: 'general', from: ada, emojis: ['🎉'] }
+					]
+				},
+				{ room: 'other', messages: [hers(at(3, 3), 'other')], memberships: [joined(grace, 'other')], reactions: [] }
+			],
+			rooms: [{ room: 'general', sync: { id: 'general', checkpoint: at(1) } }, { room: 'other', sync: { id: 'other', checkpoint: at(1) } }]
+		}), new Set());
+		// Whatever rooms the writer keeps: what is kept of the user goes from all of them.
+		await writeHistory(db, write({ changes: [{ kind: 'removeUser', user: 'grace' }] }), new Set(['general']));
+		const kept = await readKept(db);
+		expect(kept?.messages.map((record) => record.message_id)).toEqual([at(3, 1)]);
+		expect(kept?.reactions.map((set) => set.emojis)).toEqual([['👍']]);
+		expect(kept?.memberships).toEqual([joined(ada)]);
 	});
 
 	it('replaces an earlier snapshot below where a room is written over from', async () => {
@@ -171,6 +197,55 @@ describe('pruneHistory', () => {
 		await writeHistory(db, write({ changes: [{ kind: 'clearRoom', room: 'general' }, { kind: 'clearRoom', room: 'counted' }] }), new Set(['general', 'counted']));
 		expect(await pruneHistory(db, now - 30 * day)).toBeDefined();
 		expect((await readKept(db))?.memberships).toEqual([joined('3', 'counted'), joined(at(1), 'general')]);
+	});
+});
+
+describe('writeHistory older pages', () => {
+	it('adds a page below what is kept with the room’s row, keeping any later snapshot kept already', async () => {
+		const db = await opened();
+		const sync = { id: 'general', checkpoint: '300', olderBefore: '200', hasOlder: true };
+		const version = await writeHistory(db, write({ whole: [{ room: 'general', messages: [message('200'), message('150', '250', 'general', 'edited')], reactions: [], memberships: [] }], rooms: [{ room: 'general', sync }] }), new Set());
+		const older = { id: 'general', checkpoint: '300', olderBefore: '100' };
+		const next = await writeHistory(db, write({
+			rooms: [{ room: 'general', sync: older }],
+			older: [{
+				room: 'general',
+				// The creation of 150, older than its edit kept above.
+				messages: [message('100'), message('150')],
+				reactions: [{ log_id: '120', message_id: '100', room_id: 'general', from: ada, emojis: ['👍'] }],
+				memberships: [{ log_id: '110', room_id: 'general', user: ada, joined: true }]
+			}]
+		}), new Set(['general']));
+		expect(next).toBe(version + 1);
+		const kept = await readKept(db);
+		expect(kept?.messages.map((each) => [each.message_id, each.log_id]).sort()).toEqual([['100', '100'], ['150', '250'], ['200', '200']]);
+		expect(kept?.reactions).toHaveLength(1);
+		expect(kept?.memberships).toHaveLength(1);
+		expect(kept?.rooms.find((row) => row.room === 'general')?.sync).toEqual(older);
+	});
+
+	it('keeps one snapshot of a message a page holds two of: the later', async () => {
+		const db = await opened();
+		await writeHistory(db, write({ whole: [{ room: 'general', messages: [message('200')], reactions: [], memberships: [] }], rooms: [{ room: 'general', sync: { id: 'general', checkpoint: '300', olderBefore: '200', hasOlder: true } }] }), new Set());
+		await writeHistory(db, write({ older: [{ room: 'general', messages: [message('120', '120', 'general', 'secret'), message('120', '150', 'general', 'deleted')], reactions: [], memberships: [] }] }), new Set(['general']));
+		expect((await readKept(db))?.messages.filter((each) => each.message_id === '120').map((each) => each.log_id)).toEqual(['150']);
+	});
+});
+
+describe('findMessages', () => {
+	it('finds each message asked for by its id, its latest snapshot where a move kept it in two rooms, and none that isn’t kept', async () => {
+		const db = await opened();
+		await writeHistory(db, write({ whole: [
+			{ room: 'a', messages: [message('100'), message('101', '150', 'a', 'edited')], reactions: [{ log_id: '120', message_id: '100', room_id: 'a', from: ada, emojis: ['👍'] }], memberships: [] },
+			// Moved from `a` to `b`: the snapshot in `a` is the older.
+			{ room: 'b', messages: [message('102', '300', 'b', 'moved')], reactions: [], memberships: [] }
+		] }), new Set());
+		await writeHistory(db, write({ whole: [{ room: 'a', messages: [message('100'), message('101', '150', 'a', 'edited'), message('102', '200', 'a', 'before the move')], reactions: [], memberships: [] }] }), new Set());
+		const found = await findMessages(db, ['101', '102', '404', '120']);
+		expect([...found.keys()].sort()).toEqual(['101', '102']);
+		expect(found.get('101')?.body?.text).toBe('edited');
+		expect(found.get('102')).toEqual(message('102', '300', 'b', 'moved'));
+		expect((await findMessages(db, [])).size).toBe(0);
 	});
 });
 
@@ -326,6 +401,8 @@ describe('pages of a room’s kept log', () => {
 			expect(records).toEqual(cursor);
 			db.close();
 		}
-	});
+		// Each of its ~600 pages is read twice, about a second in all: give a loaded machine room past the 5 s default.
+		// Each case counts (sizes either side of the limits and bounds, each seed its own layout), so none is dropped.
+	}, 30_000);
 });
 

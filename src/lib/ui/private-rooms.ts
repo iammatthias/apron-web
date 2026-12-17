@@ -33,6 +33,12 @@ export function othersIn(room: Pick<RoomSnapshot, 'members'> | undefined, you: s
 	return (room?.members ?? []).filter((member) => member.user_id !== you);
 }
 
+/** You are the last one in a room: its members are known, and none but you (a truncated listing counts the rest). */
+export function aloneIn(room: Pick<RoomSnapshot, 'members' | 'memberCount'> | undefined, you: string | undefined): boolean {
+	if (!room?.members || you === undefined) return false;
+	return othersIn(room, you).length === 0 && (room.memberCount ?? 0) <= 1;
+}
+
 /**
  * The room you already talk to someone in: joined, private, top-level and untitled (`namedForMembers`), with
  * exactly the two of you as members, from a complete listing (a truncated one says nothing for sure).
@@ -53,25 +59,43 @@ export function quietestFirst<T extends Pick<RoomSnapshot, 'latestLogId'>>(rooms
 }
 
 /**
- * The line under an untitled private room's name: who can see it, with the one other person's status in words
- * where there is one ("Online · only you and Bob can see this room").
+ * The Private section's order: most recently active first, by the newest `log_id` known in the room or in a thread of it
+ * you've joined (`threadsOf`, by parent). Rooms with none known go last; ties keep the order given (the one kept on this
+ * device), so the list holds still between renders.
  */
-export function privateRoomLine(others: readonly string[], status?: string): string {
-	if (others.length === 0) return 'Only you can see this room';
-	if (others.length > 1) return 'Only members can see this room';
-	return status ? `${status} · only you and ${others[0]} can see this room` : `Only you and ${others[0]} can see this room`;
+export function recentFirst<T extends Pick<RoomSnapshot, 'id' | 'latestLogId'>>(
+	rooms: readonly T[], threadsOf?: ReadonlyMap<string, readonly Pick<RoomSnapshot, 'joined' | 'latestLogId'>[]>
+): T[] {
+	// Each room's newest worked out once, not at every comparison.
+	const keyed = rooms.map((room, index) => {
+		let at = room.latestLogId;
+		for (const thread of threadsOf?.get(room.id) ?? []) {
+			if (thread.joined && thread.latestLogId !== undefined && (at === undefined || compareLogIds(thread.latestLogId, at) > 0)) at = thread.latestLogId;
+		}
+		return { room, at, index };
+	});
+	keyed.sort((a, b) => {
+		if (a.at !== b.at) {
+			if (a.at === undefined) return 1;
+			if (b.at === undefined) return -1;
+			const order = compareLogIds(b.at, a.at);
+			if (order) return order;
+		}
+		return a.index - b.index;
+	});
+	return keyed.map((entry) => entry.room);
 }
 
+/** The end of a private room's line that a narrow header leaves off ("Private room – only you and Bob"). */
+export const PRIVATE_LINE_TAIL = ' can see this room';
+
 /**
- * Whether a top-level room's loaded history reaches back to its creation, where its PrivateIntro goes: all of it is
- * loaded, and the least position still retrievable (`history_log_id`, §4.3.3) is at or before the room's first record
- * seen, or nothing is retrievable at all (a room with nothing in it yet). Retention past it hides the intro.
+ * The line under an untitled private room's name: who can see it ("Private room – only you and Bob can see this
+ * room"). The one other person's status is their face's dot beside it, not words here.
  */
-export function reachesStart(room: Pick<RoomSnapshot, 'loaded' | 'recovering' | 'olderAvailable' | 'historyLogId' | 'firstRecordLogId' | 'record'>): boolean {
-	if (!room.loaded || room.recovering || room.olderAvailable) return false;
-	if (room.historyLogId === null) return true;
-	const start = room.firstRecordLogId ?? room.record?.log_id;
-	return room.historyLogId !== undefined && start !== undefined && compareLogIds(room.historyLogId, start) <= 0;
+export function privateRoomLine(others: readonly string[]): string {
+	const who = others.length === 0 ? 'you' : others.length > 1 ? 'members' : `you and ${others[0]}`;
+	return `Private room – only ${who}${PRIVATE_LINE_TAIL}`;
 }
 
 /** Resolves with the room once the client lists it as joined; rejects after `waitMs` without it. */

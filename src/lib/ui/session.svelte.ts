@@ -75,6 +75,7 @@ class SnapshotParts {
 	retryingSince = $state.raw<number | undefined>();
 	authBusy = $state.raw<boolean | undefined>();
 	showReconnectDivider = $state.raw(false);
+	keptRestores = $state.raw(0);
 	uploads = $state.raw<ClientSnapshot['uploads']>({});
 	limits = $state.raw<ClientSnapshot['limits']>();
 	typing = $state.raw<ClientSnapshot['typing']>([]);
@@ -99,7 +100,8 @@ class SnapshotParts {
 		this.error = next.error;
 		this.server = next.server;
 		const capabilities = this.capabilities;
-		if ((Object.keys(next.capabilities) as (keyof typeof capabilities)[]).some((key) => next.capabilities[key] !== capabilities[key])) this.capabilities = next.capabilities;
+		// The same object while the server's frame is (`capabilitiesOf`); a new frame's is compared.
+		if (next.capabilities !== capabilities && (Object.keys(next.capabilities) as (keyof typeof capabilities)[]).some((key) => next.capabilities[key] !== capabilities[key])) this.capabilities = next.capabilities;
 		if (!sameItems(this.rooms, next.rooms)) {
 			const listed = new Set<string>();
 			for (const room of next.rooms) {
@@ -126,6 +128,7 @@ class SnapshotParts {
 		this.retryingSince = next.retryingSince;
 		this.authBusy = next.authBusy;
 		this.showReconnectDivider = next.showReconnectDivider;
+		if (next.keptRestores !== undefined) this.keptRestores = next.keptRestores;
 		// Each made afresh with every snapshot: kept while it says the same.
 		if (!sameEntries(this.uploads, next.uploads, sameFields)) this.uploads = next.uploads;
 		if (!sameEntries(this.limits, next.limits, sameFields)) this.limits = next.limits;
@@ -161,6 +164,10 @@ export class SessionView {
 	get showReconnectDivider(): boolean {
 		return this.live.showReconnectDivider;
 	}
+	/** Changes as the client brings in what this device kept (`ClientSnapshot.keptRestores`): `keptTimeline` has more then. */
+	get keptRestores(): number {
+		return this.live.keptRestores;
+	}
 	get uploads(): ClientSnapshot['uploads'] {
 		return this.live.uploads;
 	}
@@ -194,14 +201,28 @@ export class SessionView {
 	private quietSince: number | undefined;
 	/** Try Again was pressed: the attempt it starts shows at once, with no quiet moment first. */
 	private retryAsked = false;
-	/** The last ready snapshot of this session: what a quiet reconnect keeps showing of how you're signed in. */
+	/** When the browser's network last came back (`setNetwork`): the way back counts from here, as from a drop. */
+	private networkBackAt: number | undefined;
+	/** The last ready snapshot of this session: what a reconnect keeps showing of how you're signed in. */
 	private lastReady = $state.raw<ClientSnapshot | undefined>();
 
 	readonly ready = $derived(isSessionReady(this.live));
+	/** The server has listed the rooms on this connection: read on its own, unlike `snapshot`, which changes with each message. */
+	readonly roomsListed = $derived(Boolean(this.live.roomsListed));
 	readonly connection = $derived(connectionStateOf(this.live));
 	readonly reconnectError = $derived(reconnectErrorOf(this.live));
-	/** A reconnect that has stalled past the quiet window, or one the server refused. */
-	readonly reconnectNeedsAttention = $derived(this.connection === 'reconnecting' && (this.stalled || Boolean(this.reconnectError)));
+	/**
+	 * The browser says it has no network (`navigator.onLine`, `setNetwork`): reconnecting waits for it to come back
+	 * (`Transport`), and nothing you could do would help meanwhile.
+	 */
+	networkOffline = $state(false);
+	/**
+	 * Not connected, and the browser has no network: the page shows what it has, and says it's offline rather than
+	 * that it's reconnecting. Not for a client stopped (`offline` status: a Disconnect) or a session signed out.
+	 */
+	readonly offline = $derived(this.networkOffline && this.connection !== 'connected' && this.live.status !== 'offline' && !this.live.held);
+	/** A reconnect that has stalled past the quiet window, or one the server refused. Offline, nothing needs you: it waits for the network. */
+	readonly reconnectNeedsAttention = $derived(this.connection === 'reconnecting' && !this.networkOffline && (this.stalled || Boolean(this.reconnectError)));
 	/**
 	 * The session is still coming up: its rooms aren't listed yet, and nothing has gone wrong (offline, a refused
 	 * sign-in, a stalled reconnect). The page shows placeholders then, not "Not signed in" or "No rooms yet".
@@ -221,22 +242,46 @@ export class SessionView {
 	 * is watching, so nothing says a reconnect is under way.
 	 */
 	readonly waitingToReconnect = $derived(this.live.disconnectedAt !== undefined && this.live.retryingSince === undefined);
-	/** A reconnect from a ready session that needs nobody yet: the page keeps everything as it was meanwhile. */
-	readonly reconnectingQuietly = $derived(this.connection === 'reconnecting' && !this.reconnectNeedsAttention && !this.live.held && this.lastReady !== undefined);
 	/**
-	 * Ready, or reconnecting quietly: controls that come and go with the session (a room's +, the member list's
-	 * sections, the composer's field) stay as they were, rather than blinking out and back with a short drop.
+	 * Not connected, and coming back as whoever is signed in: what you send waits for the connection, queued above the
+	 * composer. Not signed out, nor stopped (a Disconnect), nor before anyone has signed in.
+	 */
+	readonly away = $derived(!this.ready && this.you !== undefined && this.live.status !== 'offline' && !this.live.held && !this.live.signInNeeded);
+	/** `offline`, as the page says it: not for a reconnect's first moments, nor while a hidden tab waits. */
+	readonly offlineShown = $derived(this.offline && !this.reconnectQuiet && !this.waitingToReconnect);
+	/**
+	 * Not connected for more than a moment: offline, or a way back past its first moments, however the network says it
+	 * is (a bad connection looks online to the browser). The page reads what this device holds then, rather than
+	 * waiting on the server: a room or thread shows the history kept of it, and nothing sits loading.
+	 */
+	// The connection first: connected or still coming up, nothing else is read, so the page doesn't recheck it as they change.
+	readonly readingLocally = $derived(this.offline || (this.connection === 'reconnecting' && !this.reconnectQuiet && !this.waitingToReconnect && this.away));
+	/**
+	 * A reconnect from a ready session, short of being signed out: the page keeps everything as it was meanwhile,
+	 * however long it takes, stalled or refused, as it does offline. Who you are, and how you signed in, don't change
+	 * with how the way back is going.
+	 */
+	readonly reconnectingKept = $derived(this.connection === 'reconnecting' && !this.live.held && this.lastReady !== undefined);
+	/**
+	 * Ready, or reconnecting as before: controls that come and go with the session (a room's +, the member list's
+	 * sections) stay as they were, rather than blinking out and back with a drop, short or long.
 	 * Anything they ask for waits for the connection, as requests do (`ready` says whether it is there now).
 	 */
-	readonly steady = $derived(this.ready || this.reconnectingQuietly);
+	readonly steady = $derived(this.ready || this.reconnectingKept);
+	/**
+	 * The server answers now, or is expected back in a moment (a reconnect not yet read locally): what needs its
+	 * answer there and then (creating a room, joining, leaving, editing a description) can be asked, and waits that
+	 * moment. Otherwise it says when it can be, rather than hanging until the request gives up.
+	 */
+	readonly reachable = $derived(this.ready || (this.reconnectingKept && !this.readingLocally));
 	/** The server's capabilities, kept from before through a reconnect until the new connection says otherwise. */
 	readonly capabilities = $derived(this.live.server || !this.holding ? this.live.capabilities : capabilitiesOf(this.server));
-	/** Signed in to an account (passkey, email, token), kept through a quiet reconnect. */
-	readonly passkeySession = $derived(this.live.passkeySession || (this.reconnectingQuietly && Boolean(this.lastReady?.passkeySession)));
-	/** How this account signs in, as `ClientSnapshot.signInMethods`, kept through a quiet reconnect. */
-	readonly signInMethods = $derived(this.live.signInMethods ?? (this.reconnectingQuietly ? this.lastReady?.signInMethods : undefined));
-	/** How this session signed in, as `ClientSnapshot.signedInWith`, kept through a quiet reconnect. */
-	readonly signedInWith = $derived(this.live.signedInWith ?? (this.reconnectingQuietly ? this.lastReady?.signedInWith : undefined));
+	/** Signed in to an account (passkey, email, token), kept through a reconnect. */
+	readonly passkeySession = $derived(this.live.passkeySession || (this.reconnectingKept && Boolean(this.lastReady?.passkeySession)));
+	/** How this account signs in, as `ClientSnapshot.signInMethods`, kept through a reconnect. */
+	readonly signInMethods = $derived(this.live.signInMethods ?? (this.reconnectingKept ? this.lastReady?.signInMethods : undefined));
+	/** How this session signed in, as `ClientSnapshot.signedInWith`, kept through a reconnect. */
+	readonly signedInWith = $derived(this.live.signedInWith ?? (this.reconnectingKept ? this.lastReady?.signedInWith : undefined));
 	/**
 	 * A freshly listed room starts empty while history recovers; its held copy
 	 * stays on screen until the recovered timeline replaces it.
@@ -329,8 +374,12 @@ export class SessionView {
 	readonly editors = $derived(hasEditors(this.server));
 	/** Create and update rooms and threads (capability `rooms`). */
 	readonly canManageRooms = $derived(canManageRooms(this.server));
-	/** You only read (`ext:permissions` with `write: false`): no composer, reactions, joins, or new threads. */
-	readonly readOnly = $derived(Boolean(this.live.readOnly) || (this.reconnectingQuietly && Boolean(this.lastReady?.readOnly)));
+	/**
+	 * You only read (`ext:permissions` with `write: false`): no composer, reactions, joins, or new threads. Kept through
+	 * any reconnect from a ready session short of being signed out, quiet or not: a slow way back changes nothing you
+	 * may do, and the composer, which takes typing however the connection is, mustn't show meanwhile.
+	 */
+	readonly readOnly = $derived(Boolean(this.live.readOnly) || (this.connection === 'reconnecting' && !this.live.held && Boolean(this.lastReady?.readOnly)));
 	/** Reaction chips and the React action (capability `reactions`). */
 	readonly canReact = $derived(canReact(this.server));
 
@@ -398,6 +447,19 @@ export class SessionView {
 		this.pendingActiveRoom = undefined;
 	}
 
+	/**
+	 * The browser's network went (`offline`) or came back. Back, the way there starts over as a reconnect's does: its
+	 * first moments quiet, and "Still trying" only once it has taken as long from here, not from when the network went.
+	 */
+	setNetwork(offline: boolean): void {
+		if (this.networkOffline === offline) return;
+		this.networkOffline = offline;
+		if (offline || isSessionReady(this.snapshot)) return;
+		this.networkBackAt = Date.now();
+		this.trackStall(this.snapshot);
+		this.trackQuiet(this.snapshot);
+	}
+
 	retryNow(client: ChatClient): void {
 		this.stalled = false;
 		this.retryAsked = true;
@@ -413,12 +475,13 @@ export class SessionView {
 
 	/** A new run of reconnecting where someone can see it starts RECONNECT_QUIET_MS of quiet; it runs out on its own. */
 	private trackQuiet(next: ClientSnapshot): void {
-		const since = next.retryingSince;
 		// A run that ended (back, or waiting hidden) is done with: the next starts its own quiet, even at the same time.
-		if (since === undefined) {
+		if (next.retryingSince === undefined) {
 			this.quietSince = undefined;
 			return;
 		}
+		// The network back during it starts its quiet over, from then (`setNetwork`).
+		const since = Math.max(next.retryingSince, this.networkBackAt ?? 0);
 		if (since === this.quietSince) return;
 		this.quietSince = since;
 		if (this.quietTimer) clearTimeout(this.quietTimer);
@@ -434,16 +497,15 @@ export class SessionView {
 		if (this.stallTimer) clearTimeout(this.stallTimer);
 		this.stallTimer = undefined;
 		// Counted from when the reconnect began trying where someone could see it: not the time a hidden tab waited.
-		const since = next.retryingSince;
+		// Counted from the network coming back, where it has since this run began: offline, no try could have stalled.
+		const since = next.retryingSince === undefined ? undefined : Math.max(next.retryingSince, this.networkBackAt ?? 0);
 		if (since === undefined || isSessionReady(next)) {
 			this.stalled = false;
 			return;
 		}
 		const remaining = RECONNECT_STALL_MS - (Date.now() - since);
-		if (remaining <= 0) {
-			this.stalled = true;
-			return;
-		}
+		this.stalled = remaining <= 0;
+		if (this.stalled) return;
 		this.stallTimer = setTimeout(() => (this.stalled = true), remaining);
 	}
 }

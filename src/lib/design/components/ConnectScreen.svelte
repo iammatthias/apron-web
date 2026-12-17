@@ -10,7 +10,7 @@
 		guest: 'No token needed; the server picks a guest identity.',
 		token: 'Paste the token this server gave you.',
 		email: 'We email you a code to sign in with; the link in the email signs you in too.',
-		external: 'Signs in on the server’s own sign-in page (such as single sign-on), which then brings you back here.'
+		external: 'Continue on the server’s sign-in page, then you’ll be redirected back here.'
 	};
 
 	/**
@@ -98,7 +98,7 @@
 	<SignInForm
 		{schemes} scheme={current} onscheme={(k) => (scheme = k)} passkeyChoice={current === 'webauthn' && signIn && signUp} {passkeyMode} onpasskeymode={(k) => (passkeyMode = k)}
 		bind:token bind:email bind:code bind:name {askName} sent={codeSent && current === 'email' ? { scheme: 'email', email } : undefined} {onrestart}
-		{hint} hintStatus={Boolean(notice)} {error} {busy} secondary={oncancel && { label: 'Cancel', onclick: oncancel }} onsubmit={submit}
+		{hint} {error} {busy} secondary={oncancel && { label: 'Cancel', onclick: oncancel }} onsubmit={submit}
 		submit={status === 'connecting' ? 'Connecting…' : status === 'authing' ? 'Signing in…' : current === 'email' ? (codeSent ? 'Sign in' : 'Email me a code') : current === 'webauthn' ? (passkeyAction === 'login' ? 'Sign in with passkey' : 'Create account with passkey') : 'Connect'}
 	>
 		{#snippet header()}<ConnectHeader bind:url {welcome} {busy} {server} {description} />{/snippet}

@@ -4,18 +4,20 @@ import { REQUEST_TIMEOUT_MS } from './client-internals';
 import { PROPOSAL_MS } from './signin-connection';
 import { findProposal } from './proposals';
 import { requestPasskey } from './webauthn';
-import { FakeSocket, settle, startClient } from '$lib/test/client';
+import { FakeSocket, nextSocket, settle, startClient, afterBackoff } from '$lib/test/client';
 
 vi.mock('./webauthn', () => ({ requestPasskey: vi.fn(), signalPasskeyLabel: vi.fn() }));
 
 /**
- * Signing in (§3.2, §4.10, §4.11): email and external proposals on their own
- * connection, links, adding a way back in versus signing in, what a server
+ * Signing in (§3.2, §4.10, §4.11, §4.12): email proposals on their own
+ * connection, links, external sign-in's begin and redemption, adding a way back in versus signing in, what a server
  * frame says about signing in, and how a session's ways back in survive adds,
  * reconnects and codes asked for while signed in.
  */
 const storage = new Map<string, string>();
 const TOKEN_KEY = 'apron.session:ws://fake.test/';
+/** What a code refused off the connection that proposed it adds. */
+const CODE_ELSEWHERE_HINT = 'On some servers a code works only in the window that asked for it: use the link in the email, or send a new code.';
 let client: ChatClient;
 let snapshot: ClientSnapshot;
 
@@ -39,7 +41,7 @@ function start(): void {
 	({ client } = startClient({ storage, onSnapshot: (next) => (snapshot = next) }));
 }
 
-/** Email and external sign-in (§4.11), and `server.welcome`. */
+/** Email sign-in (§4.11), external sign-in (§4.12), and `server.welcome`. */
 describe('sign-in', () => {
 	beforeEach(() => {
 		start();
@@ -55,7 +57,7 @@ describe('sign-in', () => {
 		const requested = client.requestEmailCode(email);
 		const side = latest();
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'], ...extra } });
+		side.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'], ...extra } });
 		await settle();
 		side.receive({ id: side.request('auth').id, result: {} });
 		await requested;
@@ -90,12 +92,13 @@ describe('sign-in', () => {
 		expect(snapshot.you?.user_id).toBe('guest_1');
 		expect(snapshot.passkeySession).toBe(false);
 
-		// The approval carries the code alone, on the proposing connection.
+		// The approval carries the code and the proposal's state (§4.11.3), on the proposing connection.
+		const state = side.request('auth').params.state;
 		const signedIn = client.signInWithCode(' 418092 ', 'Ada L', () => expect(snapshot.you?.user_id).toBe('guest_1'));
 		expect(snapshot.authBusy).toBe(true);
 		await settle();
 		const approval = side.request('auth');
-		expect(approval.params).toEqual({ scheme: 'email', token: '418092', agent: 'apron-web/0.4' });
+		expect(approval.params).toEqual({ scheme: 'email', token: '418092', state, agent: 'apron-web/0.4' });
 		expect(main.sent.filter((frame) => (frame.params as { token?: string } | undefined)?.token === '418092')).toEqual([]);
 		side.receive({ id: approval.id, result: { you: { user_id: 'ada', name: 'Ada' }, token: 'st_Hk41' } });
 		// Whatever the server sends right after the sign-in is taken in, in order.
@@ -117,7 +120,7 @@ describe('sign-in', () => {
 
 		// The next connection resumes with the bearer token.
 		side.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		await latest().greet([], { auth: ['email', 'token', 'guest'], you: { user_id: 'ada', name: 'Ada' } });
 		expect(auths()[0].params).toMatchObject({ scheme: 'token', token: 'st_Hk41' });
 	});
@@ -141,7 +144,8 @@ describe('sign-in', () => {
 		const wrong = client.signInWithCode('000000');
 		await settle();
 		side.receive({ id: side.request('auth').id, error: { code: -32001, message: 'Invalid or expired code' } });
-		await expect(wrong).rejects.toThrow('Invalid or expired code');
+		// Refused on the connection that proposed it: the server's words alone.
+		await expect(wrong).rejects.toThrow(/^Invalid or expired code$/);
 		// Nothing changed here, and the proposal is still there.
 		expect(main.readyState).toBe(FakeSocket.OPEN);
 		expect(snapshot.you?.user_id).toBe('guest_1');
@@ -151,30 +155,93 @@ describe('sign-in', () => {
 		expect(snapshot.you?.user_id).toBe('ada');
 	});
 
-	it('says when the proposal is gone, and a new one replaces the last', async () => {
+	it('says when there is no proposal, and a new one replaces the last', async () => {
 		await latest().greet([], { auth: ['email', 'token', 'guest'] });
 		await expect(client.signInWithCode('1')).rejects.toThrow('no longer open');
 		const first = await propose('ada@example.com', ['email', 'token', 'guest']);
 		const second = await propose('ada@example.com', ['email', 'token', 'guest']);
 		expect(first.readyState).toBe(FakeSocket.CLOSED);
+		expect(second.readyState).toBe(FakeSocket.OPEN);
 		expect(snapshot.signInCode).toBeDefined();
-		// The server closes it (an expired proposal, a restart): the code has nowhere to go.
-		second.drop();
+		client.cancelSignInCode();
 		expect(snapshot.signInCode).toBeUndefined();
 		await expect(client.signInWithCode('418092')).rejects.toThrow('no longer open');
 		expect(snapshot.you?.user_id).toBe('guest_1');
 	});
 
+	it('types the code on a fresh connection with the proposal’s state once the proposing one dropped', async () => {
+		await latest().greet([], { auth: ['email', 'token', 'guest'] });
+		const main = latest();
+		const side = await propose('ada@example.com', ['email', 'token', 'guest']);
+		const state = side.request('auth').params.state;
+		// The phone put the page to sleep while the email was read: the proposal stays, and so does its code field.
+		side.drop();
+		expect(snapshot.signInCode).toEqual({ scheme: 'email', email: 'ada@example.com', url: 'ws://fake.test/' });
+		const sockets = FakeSocket.instances.length;
+		const wrong = client.signInWithCode('000000');
+		// Typed again while that connection opens: it waits for the same one.
+		const again = client.signInWithCode('000001');
+		const fresh = await linkConnection(['email', 'token', 'guest']);
+		expect(FakeSocket.instances).toHaveLength(sockets + 1);
+		expect(fresh).not.toBe(side);
+		await expect(again).rejects.toThrow('Already signing in');
+		// A short code works elsewhere only with its proposal's state (§4.11.2), so it goes along.
+		expect(fresh.request('auth').params).toEqual({ scheme: 'email', token: '000000', state, agent: 'apron-web/0.4' });
+		fresh.receive({ id: fresh.request('auth').id, error: { code: -32001, message: 'Invalid or expired code' } });
+		// Some servers take a code only on the connection that proposed it, whatever its state: refused here, it says so.
+		await expect(wrong).rejects.toThrow(`Invalid or expired code. ${CODE_ELSEWHERE_HINT}`);
+		await expect(wrong).rejects.toMatchObject({ code: -32001 });
+		// A wrong code is typed again on that same connection.
+		expect(fresh.readyState).toBe(FakeSocket.OPEN);
+		expect(snapshot.signInCode).toBeDefined();
+		const signedIn = client.signInWithCode('418092');
+		await settle();
+		expect(FakeSocket.instances).toHaveLength(sockets + 1);
+		const approval = fresh.request('auth');
+		expect(approval.params).toEqual({ scheme: 'email', token: '418092', state, agent: 'apron-web/0.4' });
+		fresh.receive({ id: approval.id, result: { you: { user_id: 'ada' }, token: 'st_ada' } });
+		await signedIn;
+		expect(snapshot.you?.user_id).toBe('ada');
+		expect(latest()).toBe(fresh);
+		expect(main.readyState).toBe(FakeSocket.CLOSED);
+		expect(snapshot.signInCode).toBeUndefined();
+		expect(findProposal(state as string)).toBeUndefined();
+		expect(storage.get(TOKEN_KEY)).toBe('st_ada');
+	});
+
+	it('gives up a dropped proposal’s code once it has expired, and one its server no longer offers', async () => {
+		await latest().greet([], { auth: ['email', 'token', 'guest'] });
+		let side = await propose('ada@example.com', ['email', 'token', 'guest']);
+		side.drop();
+		expect(snapshot.signInCode).toBeDefined();
+		const sockets = FakeSocket.instances.length;
+		await vi.advanceTimersByTimeAsync(PROPOSAL_MS);
+		expect(snapshot.signInCode).toBeUndefined();
+		await expect(client.signInWithCode('418092')).rejects.toThrow('no longer open');
+		expect(FakeSocket.instances).toHaveLength(sockets);
+
+		// The server came back without email: the code can't go there, and the proposal stays for when it does.
+		side = await propose('ada@example.com', ['email', 'token', 'guest']);
+		side.drop();
+		const signIn = client.signInWithCode('418092');
+		const fresh = await linkConnection(['token', 'guest']);
+		await expect(signIn).rejects.toThrow('doesn’t support email');
+		expect(fresh.sent).toEqual([]);
+		expect(fresh.readyState).toBe(FakeSocket.CLOSED);
+		expect(snapshot.signInCode).toBeDefined();
+		expect(snapshot.you?.user_id).toBe('guest_1');
+	});
+
 	it('refuses email sign-in on a server that does not advertise it', async () => {
 		await latest().greet([], { auth: ['token', 'guest'] });
-		await expect(client.requestEmailCode('ada@example.com')).rejects.toThrow('does not support email');
+		await expect(client.requestEmailCode('ada@example.com')).rejects.toThrow('doesn’t support email');
 		expect(FakeSocket.instances).toHaveLength(1);
 		expect(auths()).toHaveLength(1);
 	});
 
 	it('signs in by email on a server without guests', async () => {
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth: ['email', 'token'], capabilities: ['rooms'], welcome: 'Create an account with **email**.' } });
+		latest().receive({ method: 'server', params: { apron: 11, auth: ['email', 'token'], capabilities: ['rooms'], welcome: 'Create an account with **email**.' } });
 		expect(auths()).toHaveLength(0);
 		expect(snapshot.error).toMatch(/email/);
 		expect(snapshot.server?.welcome).toBe('Create an account with **email**.');
@@ -192,10 +259,10 @@ describe('sign-in', () => {
 		await approve(side, '418092', { you: { user_id: 'ada' } });
 		expect(snapshot.passkeySession).toBe(true);
 		side.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: ['email', 'guest', 'webauthn'], capabilities: [] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'guest', 'webauthn'], capabilities: [] } });
 		await settle();
 		expect(next.sent.filter((frame) => frame.method === 'auth')).toEqual([]);
 		expect(snapshot.authenticated).toBe(false);
@@ -217,7 +284,7 @@ describe('sign-in', () => {
 		expect(snapshot.you?.user_id).toBe('ada');
 		// Running again: a dropped connection reconnects.
 		side.drop();
-		await vi.advanceTimersByTimeAsync(5_000);
+		await vi.advanceTimersByTimeAsync(1_000);
 		expect(latest()).not.toBe(side);
 	});
 
@@ -226,7 +293,7 @@ describe('sign-in', () => {
 		const side = await propose('ada@example.com', ['email', 'guest', 'webauthn']);
 		await approve(side, '418092', { you: { user_id: 'ada' } });
 		side.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		const next = latest();
 		next.open();
 		next.receive({ method: 'server', params: { apron: 9, auth: ['email', 'guest', 'webauthn'], capabilities: [] } });
@@ -248,6 +315,7 @@ describe('sign-in', () => {
 		const socket = latest();
 		const asked = client.requestEmailCodeToAdd('ada@example.com');
 		expect(socket.request('auth').params).toEqual({ scheme: 'email', email: 'ada@example.com', state: expect.any(String) });
+		const state = socket.request('auth').params.state;
 		await socket.reply('auth', {});
 		await asked;
 		const added = client.addWithCode(' 418092 ');
@@ -255,8 +323,8 @@ describe('sign-in', () => {
 		expect(latest()).toBe(socket);
 		expect(snapshot.passkeyBusy).toBe(false);
 		const approval = socket.request('auth');
-		// The approval carries the code alone; an addition's result is `{}`.
-		expect(approval.params).toEqual({ scheme: 'email', token: '418092' });
+		// The approval carries the code and the proposal's state; an addition's result is `{}`.
+		expect(approval.params).toEqual({ scheme: 'email', token: '418092', state });
 		socket.receive({ id: approval.id, result: {} });
 		await added;
 		expect(snapshot.you?.user_id).toBe('guest_1');
@@ -265,6 +333,56 @@ describe('sign-in', () => {
 		expect(snapshot.signInMethods).toEqual(['token', 'email']);
 		expect(storage.get(TOKEN_KEY)).toBe('st_guest');
 		expect(storage.get('apron.signin-added:ws://fake.test/')).toBe('email');
+	});
+
+	it('adds with the code after a reconnect to the same account, sending the proposal’s state', async () => {
+		await latest().greet([], { auth: ['email', 'token', 'guest'], token: 'st_guest' });
+		const socket = latest();
+		const asked = client.requestEmailCodeToAdd('ada@example.com');
+		const state = socket.request('auth').params.state;
+		await socket.reply('auth', {});
+		await asked;
+		// The connection drops while the email is read, and the session resumes as the same account.
+		socket.drop();
+		afterBackoff();
+		const next = latest();
+		await next.greet([], { auth: ['email', 'token', 'guest'], you: { user_id: 'guest_1' } });
+		expect(next.request('auth').params).toMatchObject({ scheme: 'token', token: 'st_guest' });
+		const added = client.addWithCode('418092');
+		await vi.advanceTimersByTimeAsync(0);
+		const approval = next.sent.filter((frame) => frame.method === 'auth').at(-1)!;
+		// On another connection than the one that proposed it, the state lets the code work (§4.11.2).
+		expect(approval.params).toEqual({ scheme: 'email', token: '418092', state });
+		next.receive({ id: approval.id, result: {} });
+		await added;
+		expect(snapshot.signInMethods).toEqual(['token', 'email']);
+		expect(findProposal(state as string)).toBeUndefined();
+	});
+
+	it('says a code refused off the connection that proposed its addition may work only there', async () => {
+		await latest().greet([], { auth: ['email', 'token', 'guest'], token: 'st_guest' });
+		const socket = latest();
+		const asked = client.requestEmailCodeToAdd('ada@example.com');
+		await socket.reply('auth', {});
+		await asked;
+		// Refused on the connection that proposed it: as the server said it.
+		const wrong = client.addWithCode('000000');
+		await vi.advanceTimersByTimeAsync(0);
+		socket.receive({ id: socket.sent.filter((frame) => frame.method === 'auth').at(-1)!.id, error: { code: -32001, message: 'Invalid or expired code' } });
+		await expect(wrong).rejects.toThrow(/^Invalid or expired code$/);
+		await expect(wrong).rejects.not.toHaveProperty('hint');
+		// After a reconnect to the same account, an older server refuses even the right code (§4.11.2 before `state`).
+		socket.drop();
+		afterBackoff();
+		const next = latest();
+		await next.greet([], { auth: ['email', 'token', 'guest'], you: { user_id: 'guest_1' } });
+		const refused = client.addWithCode('418092');
+		await vi.advanceTimersByTimeAsync(0);
+		next.receive({ id: next.sent.filter((frame) => frame.method === 'auth').at(-1)!.id, error: { code: -32001, message: 'Invalid or expired code' } });
+		await expect(refused).rejects.toThrow(`Invalid or expired code. ${CODE_ELSEWHERE_HINT}`);
+		// Still a refusal, with the hint apart for the profile's own words (`addError`).
+		await expect(refused).rejects.toMatchObject({ code: -32001, hint: CODE_ELSEWHERE_HINT });
+		expect(snapshot.signInMethods).toEqual(['token']);
 	});
 
 	it('makes a guest without a token an email account once an address is added', async () => {
@@ -282,23 +400,24 @@ describe('sign-in', () => {
 		expect(snapshot.signedInWith).toBe('email');
 		// Nothing to resume with: the next connection asks for the email again rather than a new guest.
 		socket.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: ['email', 'guest'], capabilities: [] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'guest'], capabilities: [] } });
 		await settle();
 		expect(next.sent.filter((frame) => frame.method === 'auth')).toEqual([]);
 		expect(snapshot.error).toMatch(/email/);
 	});
 
-	it('won’t approve an addition on another connection than the one that proposed it', async () => {
+	it('won’t approve an addition after a reconnect as another account than the one that proposed it', async () => {
 		await latest().greet([], { auth: ['email', 'token', 'guest'], token: 'st_guest' });
 		const asked = client.requestEmailCodeToAdd('ada@example.com');
 		await latest().reply('auth', {});
 		await asked;
 		latest().drop();
-		vi.advanceTimersByTime(5_000);
-		await latest().greet([], { auth: ['email', 'token', 'guest'] });
+		afterBackoff();
+		// The kept token no longer resumes: the server made a new guest.
+		await latest().greet([], { auth: ['email', 'token', 'guest'], you: { user_id: 'guest_2' } });
 		await expect(client.addWithCode('418092')).rejects.toThrow('Send a new code');
 		expect(auths()).toHaveLength(1);
 	});
@@ -333,17 +452,17 @@ describe('sign-in', () => {
 		expect(storage.has(TOKEN_KEY)).toBe(false);
 		// The next connection is never Bob again behind Ada's back.
 		side.drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: ['email', 'token', 'guest'], capabilities: ['rooms'] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token', 'guest'], capabilities: ['rooms'] } });
 		expect(next.sent.filter((frame) => (frame.params as { token?: string } | undefined)?.token === 'bob-session')).toEqual([]);
 	});
 
 	it('signs up with a scheme listed only in signup', async () => {
 		const server = { auth: ['webauthn'], signup: ['email'] };
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, capabilities: ['rooms'], ...server } });
+		latest().receive({ method: 'server', params: { apron: 11, capabilities: ['rooms'], ...server } });
 		expect(snapshot.server?.signup).toEqual(['email']);
 		expect(snapshot.error).toMatch(/email/);
 		const side = await propose('new@example.com', [], server);
@@ -352,8 +471,8 @@ describe('sign-in', () => {
 		expect(snapshot.authenticated).toBe(true);
 		expect(snapshot.signedInWith).toBe('email');
 		// Email only signs up here: adding it as a way back in is refused, and a passkey is what signs in.
-		await expect(client.requestEmailCodeToAdd('new@example.com')).rejects.toThrow('does not sign in with email');
-		await expect(client.addWithCode('1')).rejects.toThrow('does not sign in with email');
+		await expect(client.requestEmailCodeToAdd('new@example.com')).rejects.toThrow('doesn’t support email sign-in');
+		await expect(client.addWithCode('1')).rejects.toThrow('doesn’t support email sign-in');
 	});
 
 	it('signs in with a confirmed link on a fresh connection to its server, and switches only once it worked', async () => {
@@ -364,9 +483,10 @@ describe('sign-in', () => {
 		const bad = latest();
 		expect(bad.url).toBe('ws://other.test/');
 		bad.open();
-		bad.receive({ method: 'server', params: { apron: 10, auth: ['email', 'token'], capabilities: ['rooms'] } });
+		bad.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token'], capabilities: ['rooms'] } });
 		await settle();
-		expect(bad.request('auth').params).toEqual({ scheme: 'email', token: 'Hk41x9', agent: 'apron-web/0.4' });
+		// Asked about, not this browser's own: its token goes as a token, though the server signs in with email (§4.11.2).
+		expect(bad.request('auth').params).toEqual({ scheme: 'token', token: 'Hk41x9', agent: 'apron-web/0.4' });
 		bad.receive({ id: bad.request('auth').id, error: { code: -32001, message: 'Invalid or expired token' } });
 		await expect(refused).rejects.toThrow('Invalid or expired token');
 		expect(bad.readyState).toBe(FakeSocket.CLOSED);
@@ -378,10 +498,11 @@ describe('sign-in', () => {
 		const signedIn = client.signInWithLink('Hk41x9', 'ws://other.test/', { beforeSwitch: () => (switched = true) });
 		const good = latest();
 		good.open();
-		good.receive({ method: 'server', params: { apron: 10, auth: ['email', 'token'], capabilities: ['rooms'] } });
+		good.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token'], capabilities: ['rooms'] } });
 		await settle();
 		good.receive({ id: good.request('auth').id, result: { you: { user_id: 'ada' }, token: 'st_other' } });
 		await signedIn;
+		expect(good.request('auth').params).toMatchObject({ scheme: 'token', token: 'Hk41x9' });
 		expect(switched).toBe(true);
 		expect(client.url).toBe('ws://other.test/');
 		expect(main.readyState).toBe(FakeSocket.CLOSED);
@@ -391,11 +512,11 @@ describe('sign-in', () => {
 	});
 
 	/** Opens a link's connection to `url` and greets it with these schemes; returns it once ready. */
-	async function linkConnection(auth: string[], url = 'ws://fake.test/'): Promise<FakeSocket> {
+	async function linkConnection(auth: string[], url = 'ws://fake.test/', capabilities: string[] = ['rooms']): Promise<FakeSocket> {
 		const socket = latest();
 		expect(socket.url).toBe(url);
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		socket.receive({ method: 'server', params: { apron: 11, auth, capabilities } });
 		await settle();
 		return socket;
 	}
@@ -411,34 +532,36 @@ describe('sign-in', () => {
 		const second = await propose('ada@example.com', ['email', 'token', 'guest']);
 		const secondState = second.request('auth').params.state as string;
 		expect(secondState).not.toBe(state);
-		// Its connection closes: a code has nowhere to go, but the proposal's link still signs in.
+		// Its connection closes: the code would go on a fresh connection, and the proposal's link still signs in.
 		second.drop();
-		expect(snapshot.signInCode).toBeUndefined();
+		expect(snapshot.signInCode).toBeDefined();
 		expect(findProposal(secondState)).toBeDefined();
 		const signedIn = client.signInWithLink('Hk41x9', 'ws://fake.test/', { scheme: 'email', state: secondState });
 		const link = await linkConnection(['email', 'token', 'guest']);
+		// A proposal's own link goes with the proposal's scheme, as before.
 		expect(link.request('auth').params).toEqual({ scheme: 'email', token: 'Hk41x9', agent: 'apron-web/0.4' });
 		link.receive({ id: link.request('auth').id, result: { you: { user_id: 'ada' }, token: 'st_ada' } });
 		await signedIn;
 		expect(snapshot.you?.user_id).toBe('ada');
-		// Approval used it up.
+		// Approval used it up, its code too.
 		expect(findProposal(secondState)).toBeUndefined();
+		expect(snapshot.signInCode).toBeUndefined();
 		expect(findProposal(state)).toBeDefined();
 	});
 
-	it('approves a link of no known proposal with a scheme its server offers', async () => {
+	it('approves a link of no known proposal as a token', async () => {
 		await latest().greet([], { auth: ['token', 'guest'] });
 		const signedIn = client.signInWithLink('Hk41x9', 'ws://other.test/');
 		const link = await linkConnection(['external', 'token'], 'ws://other.test/');
-		// Either scheme the server offers approves (§4.11.3); this one offers only external.
-		expect(link.request('auth').params).toEqual({ scheme: 'external', token: 'Hk41x9', agent: 'apron-web/0.4' });
+		// External sign-in takes no link (§4.12): without email, the token goes as a bearer token (§4.11.3).
+		expect(link.request('auth').params).toEqual({ scheme: 'token', token: 'Hk41x9', agent: 'apron-web/0.4' });
 		link.receive({ id: link.request('auth').id, result: { you: { user_id: 'ada' }, token: 'st_ada' } });
 		await signedIn;
-		expect(snapshot.signedInWith).toBe('external');
+		expect(snapshot.signedInWith).toBe('token');
 
 		const refused = client.signInWithLink('Hk41x9', 'ws://third.test/');
 		const none = await linkConnection(['guest'], 'ws://third.test/');
-		await expect(refused).rejects.toThrow('does not support sign-in links');
+		await expect(refused).rejects.toThrow('doesn’t support sign-in links');
 		expect(none.sent).toEqual([]);
 		expect(none.readyState).toBe(FakeSocket.CLOSED);
 	});
@@ -464,69 +587,116 @@ describe('sign-in', () => {
 		expect(storage.get('apron.session:ws://third.test/')).toBe('st_erin');
 		const own = client.signInWithLink('Hk41x9', 'ws://fourth.test/', { scheme: 'email', state: 's' });
 		const fourth = await linkConnection(['token'], 'ws://fourth.test/');
-		await expect(own).rejects.toThrow('does not support sign-in links');
+		await expect(own).rejects.toThrow('doesn’t support sign-in links');
 		expect(fourth.sent).toEqual([]);
 	});
 
-	/** Proposes an external sign-in on a connection of its own; returns that connection with the proposal still unanswered. */
-	async function proposeExternal(returnUrl: string | undefined): Promise<{ side: FakeSocket; proposed: Promise<{ page: string; returns: boolean }> }> {
-		const proposed = client.proposeExternal(returnUrl);
-		const side = latest();
-		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth: ['external', 'token', 'guest'], capabilities: ['rooms'] } });
-		await settle();
-		return { side, proposed };
-	}
+	const redeem = { code: 'Hk41x9', code_verifier: 'dBjftJ', redirect_uri: 'https://web.example/signed-in/', client_id: 'https://web.example/client-metadata.json' };
 
-	it('proposes an external sign-in that returns here, and opens only a page a client may open', async () => {
+	it('begins an external sign-in on a connection of its own, and opens only a page a client may open', async () => {
 		await latest().greet([], { auth: ['external', 'token', 'guest'] });
 		const main = latest();
-		const { side, proposed } = await proposeExternal('https://web.example/app');
-		const proposal = side.request('auth');
-		expect(proposal.params).toEqual({ scheme: 'external', return_url: 'https://web.example/app', state: expect.any(String), agent: 'apron-web/0.4' });
-		side.receive({ id: proposal.id, result: { url: 'https://chat.example/sso?p=Qm7x' } });
-		await expect(proposed).resolves.toEqual({ page: 'https://chat.example/sso?p=Qm7x', returns: true });
-		expect(findProposal(proposal.params.state as string)).toMatchObject({ scheme: 'external', kind: 'sign-in', url: 'ws://fake.test/' });
-		// The token comes back in a link, which needs no connection of its own: nothing waits for a code.
+		const begun = client.beginExternal();
+		const side = await linkConnection(['external', 'token', 'guest']);
+		// A begin is an `external` request with neither `code` nor `token` (§4.12.1).
+		expect(side.request('auth').params).toEqual({ scheme: 'external', agent: 'apron-web/0.4' });
+		side.receive({ id: side.request('auth').id, result: { external: { url: 'https://chat.example/oauth/authorize?scope=chat' } } });
+		await expect(begun).resolves.toEqual({ url: 'https://chat.example/oauth/authorize?scope=chat' });
+		// It authenticates nothing and binds nothing: its connection closes, and this one is left as it was.
 		expect(side.readyState).toBe(FakeSocket.CLOSED);
-		expect(snapshot.signInCode).toBeUndefined();
 		expect(main.readyState).toBe(FakeSocket.OPEN);
+		expect(main.sent.filter((frame) => frame.method === 'auth')).toHaveLength(1);
 
-		for (const url of ['javascript:alert(1)', 'http://chat.example/sso', '/sso', 42]) {
-			const bad = await proposeExternal('https://web.example/app');
-			bad.side.receive({ id: bad.side.request('auth').id, result: { url } });
-			await expect(bad.proposed).rejects.toThrow(typeof url === 'string' ? 'wasn’t opened' : 'no sign-in page');
-			expect(bad.side.readyState).toBe(FakeSocket.CLOSED);
+		for (const url of ['javascript:alert(1)', 'http://chat.example/oauth/authorize', '/oauth/authorize', 42]) {
+			const bad = client.beginExternal();
+			const other = await linkConnection(['external', 'token']);
+			other.receive({ id: other.request('auth').id, result: { external: { url } } });
+			await expect(bad).rejects.toThrow('wasn’t opened');
+			expect(other.readyState).toBe(FakeSocket.CLOSED);
 		}
-		const loopback = await proposeExternal('http://localhost:5173/');
-		loopback.side.receive({ id: loopback.side.request('auth').id, result: { url: 'http://127.0.0.1:8080/sso' } });
-		await expect(loopback.proposed).resolves.toMatchObject({ page: 'http://127.0.0.1:8080/sso' });
+		const none = client.beginExternal();
+		const empty = await linkConnection(['external', 'token']);
+		empty.receive({ id: empty.request('auth').id, result: {} });
+		await expect(none).rejects.toThrow('no sign-in page');
+		// A server with the older, proposal-based `external` answers a begin with a top-level `url`: not a server fault.
+		const older = client.beginExternal();
+		const old = await linkConnection(['external', 'token']);
+		old.receive({ id: old.request('auth').id, result: { url: 'http://fake.test/external/p_1' } });
+		await expect(older).rejects.toThrow('This server uses an older external sign-in that this app doesn’t support. Sign in another way, or ask the server’s admin to update it.');
+		expect(old.readyState).toBe(FakeSocket.CLOSED);
+		const loopback = client.beginExternal('ws://127.0.0.1:8080/ws');
+		const local = await linkConnection(['external', 'token'], 'ws://127.0.0.1:8080/ws');
+		local.receive({ id: local.request('auth').id, result: { external: { url: 'http://127.0.0.1:8080/oauth/authorize' } } });
+		await expect(loopback).resolves.toEqual({ url: 'http://127.0.0.1:8080/oauth/authorize' });
+		const unsupported = client.beginExternal('ws://other.test/');
+		const other = await linkConnection(['email', 'token'], 'ws://other.test/');
+		await expect(unsupported).rejects.toThrow('doesn’t support external sign-in');
+		expect(other.sent).toEqual([]);
 	});
 
-	it('asks again without a return_url the server refuses, and signs in with the code its page shows', async () => {
+	it('names the way an external sign-in goes only to a server that lists ways (ext:auth_external)', async () => {
 		await latest().greet([], { auth: ['external', 'token', 'guest'] });
-		const { side, proposed } = await proposeExternal('https://untrusted.example/');
-		const first = side.request('auth');
-		// A return_url on an origin the server doesn't trust is a rejected value (§1.1, §4.11.5).
-		side.receive({ id: first.id, error: { code: -32602, message: 'return_url not allowed' } });
-		await settle();
-		const second = side.request('auth');
-		expect(second.id).not.toBe(first.id);
-		expect(second.params).toEqual({ scheme: 'external', state: first.params.state, agent: 'apron-web/0.4' });
-		side.receive({ id: second.id, result: { url: 'https://chat.example/sso?p=1' } });
-		await expect(proposed).resolves.toEqual({ page: 'https://chat.example/sso?p=1', returns: false });
-		expect(snapshot.signInCode).toEqual({ scheme: 'external', url: 'ws://fake.test/', page: 'https://chat.example/sso?p=1' });
-		expect(side.readyState).toBe(FakeSocket.OPEN);
-		await approve(side, ' 418092 ', { you: { user_id: 'ada' }, token: 'st_ada' });
-		expect(side.request('auth').params).toEqual({ scheme: 'external', token: '418092', agent: 'apron-web/0.4' });
+		const begun = client.beginExternal('ws://fake.test/', 'ethereum');
+		const side = await linkConnection(['external', 'token'], 'ws://fake.test/', ['rooms', 'ext:auth_external']);
+		expect(side.request('auth').params).toEqual({ scheme: 'external', ext: { auth_external: { prefer: 'ethereum' } }, agent: 'apron-web/0.4' });
+		side.receive({ id: side.request('auth').id, result: { external: { url: 'https://chat.example/oauth/authorize?provider=ethereum' } } });
+		await expect(begun).resolves.toEqual({ url: 'https://chat.example/oauth/authorize?provider=ethereum' });
+		// A server that doesn't advertise the extension gets a plain begin.
+		const plain = client.beginExternal('ws://fake.test/', 'ethereum');
+		const other = await linkConnection(['external', 'token']);
+		expect(other.request('auth').params).toEqual({ scheme: 'external', agent: 'apron-web/0.4' });
+		other.receive({ id: other.request('auth').id, result: { external: { url: 'https://chat.example/oauth/authorize' } } });
+		await plain;
+	});
+
+	it('signs in with an external code on a fresh connection, and carries on with it', async () => {
+		await latest().greet([], { auth: ['external', 'token', 'guest'] });
+		expect(snapshot.you?.user_id).toBe('guest_1');
+		const main = latest();
+		const switched = vi.fn();
+		const signedIn = client.signInWithExternalCode(redeem, 'ws://fake.test/', { name: 'Ada', beforeSwitch: switched });
+		// A fresh connection, not this guest one: there, the code would add to the guest's account (§4.12.4).
+		const side = await linkConnection(['external', 'token', 'guest']);
+		expect(side).not.toBe(main);
+		expect(side.request('auth').params).toEqual({ scheme: 'external', ...redeem, agent: 'apron-web/0.4' });
+		side.receive({ id: side.request('auth').id, result: { you: { user_id: 'ada', name: 'Ada' }, token: 'st_ada' } });
+		await signedIn;
+		expect(switched).toHaveBeenCalledOnce();
+		expect(main.readyState).toBe(FakeSocket.CLOSED);
 		expect(snapshot.you?.user_id).toBe('ada');
 		expect(snapshot.signedInWith).toBe('external');
-		expect(findProposal(first.params.state as string)).toBeUndefined();
+		expect(snapshot.passkeySession).toBe(true);
+		expect(storage.get(TOKEN_KEY)).toBe('st_ada');
+
+		// A refused code changes nothing, and its connection closes.
+		const refused = client.signInWithExternalCode(redeem, 'ws://fake.test/');
+		const next = await linkConnection(['external', 'token']);
+		next.receive({ id: next.request('auth').id, error: { code: -32001, message: 'Invalid code' } });
+		await expect(refused).rejects.toThrow('Invalid code');
+		expect(next.readyState).toBe(FakeSocket.CLOSED);
+		expect(snapshot.you?.user_id).toBe('ada');
+	});
+
+	it('adds an external identity with its code on the signed-in connection, for the account that began it', async () => {
+		await latest().greet([], { auth: ['external', 'token', 'guest'], token: 'st_ada', you: { user_id: 'ada' } });
+		const socket = latest();
+		const sockets = FakeSocket.instances.length;
+		await expect(client.addExternalWithCode(redeem, 'bob')).rejects.toThrow('@bob');
+		const added = client.addExternalWithCode(redeem, 'ada');
+		await vi.advanceTimersByTimeAsync(0);
+		// On this connection, signed in: the code adds, never signs in to another account (§4.12.4).
+		expect(FakeSocket.instances).toHaveLength(sockets);
+		expect(socket.request('auth').params).toEqual({ scheme: 'external', ...redeem });
+		await socket.reply('auth', { you: { user_id: 'ada' } });
+		await added;
+		expect(snapshot.you?.user_id).toBe('ada');
+		expect(snapshot.signInMethods).toEqual(['token', 'external']);
 	});
 
 	it('shows a denied proposal as it is, without asking again, and forgets a refused proposal’s state', async () => {
-		await latest().greet([], { auth: ['external', 'email', 'token', 'guest'] });
-		const { side, proposed } = await proposeExternal('https://web.example/');
+		await latest().greet([], { auth: ['email', 'token', 'guest'] });
+		const proposed = client.requestEmailCode('ada@example.com');
+		const side = await linkConnection(['email', 'token', 'guest']);
 		const first = side.request('auth');
 		side.receive({ id: first.id, error: { code: -32001, message: 'Too many sign-ins from this account' } });
 		await expect(proposed).rejects.toThrow('Too many sign-ins');
@@ -539,7 +709,7 @@ describe('sign-in', () => {
 			const requested = client.requestEmailCode('ada@example.com');
 			const again = latest();
 			again.open();
-			again.receive({ method: 'server', params: { apron: 10, auth: ['email', 'token', 'guest'], capabilities: ['rooms'] } });
+			again.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token', 'guest'], capabilities: ['rooms'] } });
 			await settle();
 			again.receive({ id: again.request('auth').id, error: { code: -32002, message: 'Slow down', data: { retry_after: 30 } } });
 			await expect(requested).rejects.toThrow('Slow down');
@@ -547,23 +717,36 @@ describe('sign-in', () => {
 		expect(findProposal(liveState)).toBeDefined();
 	});
 
-	it('records a link of no known proposal as `link` where its server offers both schemes, not as either', async () => {
+	it('records a link of no known proposal as email, the one scheme a link approves, though it goes as a token', async () => {
 		await latest().greet([], { auth: ['token', 'guest'] });
 		const signedIn = client.signInWithLink('Hk41x9', 'ws://other.test/');
 		const link = await linkConnection(['email', 'external', 'token'], 'ws://other.test/');
-		expect(link.request('auth').params).toMatchObject({ scheme: 'email', token: 'Hk41x9' });
+		expect(link.request('auth').params).toMatchObject({ scheme: 'token', token: 'Hk41x9' });
 		link.receive({ id: link.request('auth').id, result: { you: { user_id: 'ada' }, token: 'st_ada' } });
 		await signedIn;
-		expect(snapshot.signedInWith).toBe('link');
-		expect(snapshot.signInMethods).toEqual(['link']);
-		expect(storage.get('apron.signin:ws://other.test/')).toBe('link');
-		// Its own proposal's link is recorded as that proposal's scheme, whichever approves it.
-		const own = client.signInWithLink('Hk41x9', 'ws://third.test/', { scheme: 'external', state: 's' });
-		const third = await linkConnection(['email', 'external', 'token'], 'ws://third.test/');
-		expect(third.request('auth').params).toMatchObject({ scheme: 'external' });
-		third.receive({ id: third.request('auth').id, result: { you: { user_id: 'ada' }, token: 'st_third' } });
-		await own;
-		expect(snapshot.signedInWith).toBe('external');
+		expect(snapshot.signedInWith).toBe('email');
+		expect(snapshot.signInMethods).toEqual(['email']);
+		expect(storage.get('apron.signin:ws://other.test/')).toBe('email');
+	});
+
+	it('presents a confirmed link as a token on an email-only server, and keeps no used token to resume with', async () => {
+		await latest().greet([], { auth: ['token', 'guest'] });
+		const signedIn = client.signInWithLink('Hk41x9', 'ws://other.test/');
+		const link = await linkConnection(['email'], 'ws://other.test/');
+		expect(link.request('auth').params).toEqual({ scheme: 'token', token: 'Hk41x9', agent: 'apron-web/0.4' });
+		link.receive({ id: link.request('auth').id, result: { you: { user_id: 'ada' } } });
+		await signedIn;
+		expect(snapshot.you?.user_id).toBe('ada');
+		expect(snapshot.signedInWith).toBe('email');
+		// The server resumes no token: the link's, used up, isn't kept as one, nor sent again after a drop.
+		expect(storage.has('apron.session:ws://other.test/')).toBe(false);
+		link.drop();
+		afterBackoff();
+		const next = latest();
+		next.open();
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token'], capabilities: [] } });
+		await settle();
+		expect(JSON.stringify(next.sent)).not.toContain('Hk41x9');
 	});
 
 	it('reports a `link` session it cannot resume as signed out, naming neither scheme', async () => {
@@ -573,7 +756,7 @@ describe('sign-in', () => {
 		start();
 		const first = latest();
 		first.open();
-		first.receive({ method: 'server', params: { apron: 10, auth: ['email', 'external', 'token'], capabilities: [] } });
+		first.receive({ method: 'server', params: { apron: 11, auth: ['email', 'external', 'token'], capabilities: [] } });
 		first.receive({ id: first.request('auth').id, error: { code: -32001, message: 'Session expired' } });
 		await settle();
 		expect(snapshot.held).toBe(true);
@@ -583,7 +766,7 @@ describe('sign-in', () => {
 		client.retryNow();
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: ['external', 'email', 'guest'], capabilities: [] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: ['external', 'email', 'guest'], capabilities: [] } });
 		await settle();
 		expect(next.sent.filter((frame) => frame.method === 'auth')).toEqual([]);
 		expect(snapshot.held).toBe(true);
@@ -599,7 +782,8 @@ describe('sign-in', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		// On this connection, not a fresh one: an addition approves only for the account that proposed it (§4.11.3).
 		expect(FakeSocket.instances).toHaveLength(sockets);
-		expect(socket.request('auth').params).toEqual({ scheme: 'email', token: 'Hk41x9' });
+		// Asked about, not this browser's own addition: its token goes as a token (§4.11.2).
+		expect(socket.request('auth').params).toEqual({ scheme: 'token', token: 'Hk41x9' });
 		socket.receive({ id: socket.request('auth').id, error: { code: -32001, message: 'Invalid token' } });
 		await expect(refused).rejects.toThrow('Invalid token');
 		expect(snapshot.you?.user_id).toBe('ada');
@@ -607,29 +791,46 @@ describe('sign-in', () => {
 		const added = client.addWithConfirmedLink('Hk41x9');
 		await vi.advanceTimersByTimeAsync(0);
 		await socket.reply('auth', {});
-		// Either scheme approves, and the link doesn't say which it added.
-		await expect(added).resolves.toBe('link');
-		expect(snapshot.signInMethods).toEqual(['token', 'link']);
+		await expect(added).resolves.toBe('email');
+		expect(snapshot.signInMethods).toEqual(['token', 'email']);
+	});
+
+	it('adds nothing when a confirmed link’s token signs the connection in as another account, and connects again', async () => {
+		await latest().greet([], { auth: ['email', 'token', 'guest'], token: 'st_ada', you: { user_id: 'ada' } });
+		const socket = latest();
+		const added = client.addWithConfirmedLink('apron_invite_x');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(socket.request('auth').params).toEqual({ scheme: 'token', token: 'apron_invite_x' });
+		// An invite's token, say: the server takes it as a sign-in (§3.2.2), not as an addition.
+		await socket.reply('auth', { you: { user_id: 'bob' } });
+		await expect(added).rejects.toThrow('signed in to another account');
+		expect(socket.readyState).toBe(FakeSocket.CLOSED);
+		// A new connection resumes this page's own session.
+		const next = afterBackoff(socket);
+		next.open();
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'token', 'guest'], capabilities: [] } });
+		await settle();
+		expect(next.request('auth').params).toMatchObject({ scheme: 'token', token: 'st_ada' });
 	});
 
 	it('adds with a link of its own addition on any connection of the proposing account, and only there', async () => {
 		await latest().greet([], { auth: ['email', 'external', 'token', 'guest'], token: 'st_ada', you: { user_id: 'ada' } });
-		const asked = client.proposeExternalToAdd('https://web.example/');
-		expect(latest().request('auth').params).toEqual({ scheme: 'external', return_url: 'https://web.example/', state: expect.any(String) });
+		const asked = client.requestEmailCodeToAdd('ada@example.com');
+		expect(latest().request('auth').params).toEqual({ scheme: 'email', email: 'ada@example.com', state: expect.any(String) });
 		const state = latest().request('auth').params.state as string;
-		await latest().reply('auth', { url: 'https://chat.example/link' });
-		await expect(asked).resolves.toEqual({ page: 'https://chat.example/link', returns: true });
-		expect(findProposal(state)).toMatchObject({ scheme: 'external', kind: 'addition', account: 'ada', url: 'ws://fake.test/' });
+		await latest().reply('auth', {});
+		await asked;
+		expect(findProposal(state)).toMatchObject({ scheme: 'email', kind: 'addition', account: 'ada', url: 'ws://fake.test/' });
 
-		// The page comes back to a new page load: another connection, the same account.
+		// The link opens a new page load: another connection, the same account.
 		latest().drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		await latest().greet([], { auth: ['email', 'external', 'token', 'guest'], you: { user_id: 'ada' } });
 		const socket = latest();
 		const added = client.addWithLink(' Hk41x9 ', state);
 		await vi.advanceTimersByTimeAsync(0);
 		const approval = socket.request('auth');
-		expect(approval.params).toEqual({ scheme: 'external', token: 'Hk41x9' });
+		expect(approval.params).toEqual({ scheme: 'email', token: 'Hk41x9' });
 		// Refused (another account's identity, say): nothing added, and the link may be tried again.
 		socket.receive({ id: approval.id, error: { code: -32001, message: 'Identity belongs to another account' } });
 		await expect(added).rejects.toThrow('another account');
@@ -638,9 +839,9 @@ describe('sign-in', () => {
 		const again = client.addWithLink('Hk41x9', state);
 		await vi.advanceTimersByTimeAsync(0);
 		await socket.reply('auth', {});
-		await expect(again).resolves.toBe('external');
+		await expect(again).resolves.toBe('email');
 		expect(snapshot.you?.user_id).toBe('ada');
-		expect(snapshot.signInMethods).toEqual(['token', 'external']);
+		expect(snapshot.signInMethods).toEqual(['token', 'email']);
 		expect(findProposal(state)).toBeUndefined();
 	});
 
@@ -652,7 +853,7 @@ describe('sign-in', () => {
 		await asked;
 		expect(findProposal(state)).toMatchObject({ kind: 'addition', account: 'guest_1', email: 'ada@example.com' });
 		latest().drop();
-		vi.advanceTimersByTime(5_000);
+		afterBackoff();
 		await latest().greet([], { auth: ['email', 'token', 'guest'], you: { user_id: 'bob' } });
 		const sent = latest().sent.length;
 		await expect(client.addWithLink('Hk41x9', state)).rejects.toThrow('@guest_1');
@@ -663,23 +864,23 @@ describe('sign-in', () => {
 
 	it('reads the server frame’s apron, capabilities and agent, and sends its own agent with auth', async () => {
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, agent: 'aprond/0.9', auth: ['guest'], capabilities: ['rooms', 'history'] } });
-		expect(snapshot.server).toMatchObject({ apron: 10, agent: 'aprond/0.9', capabilities: ['rooms', 'history'] });
+		latest().receive({ method: 'server', params: { apron: 11, agent: 'aprond/0.9', auth: ['guest'], capabilities: ['rooms', 'history'] } });
+		expect(snapshot.server).toMatchObject({ apron: 11, agent: 'aprond/0.9', capabilities: ['rooms', 'history'] });
 		expect(snapshot.capabilities.rooms).toBe(true);
 		expect(auths()[0].params).toEqual({ scheme: 'guest', agent: 'apron-web/0.4' });
 		// Without a version it isn't an Apron server frame.
 		latest().receive({ method: 'server', params: { auth: ['guest'], capabilities: [] } });
-		expect(snapshot.server?.apron).toBe(10);
+		expect(snapshot.server?.apron).toBe(11);
 	});
 
 	it('keeps server.welcome from each server frame, which replaces the last', async () => {
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: [], welcome: 'Hello *there*' } });
+		latest().receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: [], welcome: 'Hello *there*' } });
 		expect(snapshot.server?.welcome).toBe('Hello *there*');
-		latest().receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: [] } });
+		latest().receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: [] } });
 		expect(snapshot.server?.welcome).toBeUndefined();
 		// Not a string: ignored.
-		latest().receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: [], welcome: { text: 'x' } } });
+		latest().receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: [], welcome: { text: 'x' } } });
 		expect(snapshot.server).not.toHaveProperty('welcome');
 	});
 });
@@ -696,11 +897,13 @@ describe('accounts and their ways back in', () => {
 
 	/** The next connection, greeted by a server with these schemes. */
 	async function reconnect(auth: string[], extra: Record<string, unknown> = {}): Promise<FakeSocket> {
-		latest().drop();
-		await vi.advanceTimersByTimeAsync(10_000);
-		const socket = latest();
+		const previous = latest();
+		previous.drop();
+		// The socket it opens after its backoff, not after a fixed wait: one opened at once (a backoff of 0) would run
+		// out its own opening time (OPENING_MS) within that wait and be replaced, unseen.
+		const socket = await nextSocket(previous);
 		socket.open();
-		socket.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'], ...extra } });
+		socket.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'], ...extra } });
 		await vi.advanceTimersByTimeAsync(0);
 		return socket;
 	}
@@ -714,7 +917,7 @@ describe('accounts and their ways back in', () => {
 		const requested = client.requestEmailCode(`${you}@example.com`);
 		const side = latest();
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'], ...extra } });
+		side.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'], ...extra } });
 		await vi.advanceTimersByTimeAsync(0);
 		await side.reply('auth', {});
 		await requested;
@@ -740,7 +943,7 @@ describe('accounts and their ways back in', () => {
 		const auth = ['email', 'webauthn'];
 		start();
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		latest().receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		const socket = await signInByEmail(auth, 'ada');
 		await socket.reply('room_list', { joined: [] });
 		expect(snapshot.signedInWith).toBe('email');
@@ -762,7 +965,7 @@ describe('accounts and their ways back in', () => {
 		const extra = { signup: ['email'] };
 		start();
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'], ...extra } });
+		latest().receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'], ...extra } });
 		expect(snapshot.error).toBe('Sign in with a passkey, or join with your email, from the connect screen.');
 		await signInByEmail(auth, 'newbie', extra);
 		const next = await reconnect(auth, extra);
@@ -775,7 +978,7 @@ describe('accounts and their ways back in', () => {
 	it('never signs in as a guest listed only in signup', async () => {
 		start();
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth: ['email'], signup: ['guest'], capabilities: ['rooms'] } });
+		latest().receive({ method: 'server', params: { apron: 11, auth: ['email'], signup: ['guest'], capabilities: ['rooms'] } });
 		expect(frames(latest())).toEqual([]);
 		expect(snapshot.error).toMatch(/email/);
 	});
@@ -784,7 +987,7 @@ describe('accounts and their ways back in', () => {
 		const auth = ['webauthn', 'email'];
 		start();
 		latest().open();
-		latest().receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		latest().receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		const main = latest();
 		vi.mocked(requestPasskey).mockResolvedValue({ id: 'credential' });
 		const login = client.usePasskey('login');
@@ -799,7 +1002,7 @@ describe('accounts and their ways back in', () => {
 		const requested = client.requestEmailCode('bob@example.com');
 		const side = latest();
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		side.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		await vi.advanceTimersByTimeAsync(0);
 		side.receive({ id: side.request('auth').id, result: {} });
 		await requested;
@@ -819,8 +1022,8 @@ describe('accounts and their ways back in', () => {
 		const side = latest();
 		expect(side.url).toBe('ws://other.test/');
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth: ['guest'], capabilities: [] } });
-		await expect(requested).rejects.toThrow('does not support email');
+		side.receive({ method: 'server', params: { apron: 11, auth: ['guest'], capabilities: [] } });
+		await expect(requested).rejects.toThrow('doesn’t support email');
 		expect(side.sent).toEqual([]);
 		expect(side.readyState).toBe(FakeSocket.CLOSED);
 	});
@@ -851,7 +1054,7 @@ describe('accounts and their ways back in', () => {
 		const requested = client.requestEmailCode('ada@example.com');
 		const side = latest();
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		side.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		await vi.advanceTimersByTimeAsync(0);
 		await side.reply('auth', {});
 		await requested;
@@ -888,7 +1091,7 @@ describe('accounts and their ways back in', () => {
 		const again = client.signInWithCode('2');
 		await vi.advanceTimersByTimeAsync(0);
 		linkSocket.open();
-		linkSocket.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		linkSocket.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		await expect(link).rejects.toThrow('Already signing in');
 		expect(linkSocket.sent).toEqual([]);
 		expect(linkSocket.readyState).toBe(FakeSocket.CLOSED);
@@ -921,7 +1124,7 @@ describe('accounts and their ways back in', () => {
 		const link = client.signInWithLink('Hk41x9');
 		const linkSocket = latest();
 		linkSocket.open();
-		linkSocket.receive({ method: 'server', params: { apron: 10, auth, capabilities: ['rooms'] } });
+		linkSocket.receive({ method: 'server', params: { apron: 11, auth, capabilities: ['rooms'] } });
 		await vi.advanceTimersByTimeAsync(0);
 		linkSocket.receive({ id: linkSocket.request('auth').id, result: { you: { user_id: 'linky' }, token: 'st_link' } });
 		await link;
@@ -966,7 +1169,7 @@ describe('accounts and their ways back in', () => {
 		const requested = client.requestEmailCode('ada@example.com');
 		const side = latest();
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth: ['email', 'guest'], capabilities: [], ping: 30 } });
+		side.receive({ method: 'server', params: { apron: 11, auth: ['email', 'guest'], capabilities: [], ping: 30 } });
 		await vi.advanceTimersByTimeAsync(0);
 		await side.reply('auth', {});
 		await requested;
@@ -985,7 +1188,7 @@ describe('accounts and their ways back in', () => {
 		const again = client.requestEmailCode('ada@example.com');
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: ['email', 'guest'], capabilities: [] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: ['email', 'guest'], capabilities: [] } });
 		await vi.advanceTimersByTimeAsync(0);
 		await next.reply('auth', {});
 		await again;
@@ -1008,8 +1211,8 @@ describe('greet', () => {
 		expect(side).not.toBe(main);
 		expect(side.url).toBe('wss://other.test/piper');
 		side.open();
-		side.receive({ method: 'server', params: { apron: 10, auth: ['guest'], title: 'Pied Piper', unknown: true } });
-		await expect(greeted).resolves.toEqual({ apron: 10, auth: ['guest'], capabilities: [], title: 'Pied Piper' });
+		side.receive({ method: 'server', params: { apron: 11, auth: ['guest'], title: 'Pied Piper', unknown: true } });
+		await expect(greeted).resolves.toEqual({ apron: 11, auth: ['guest'], capabilities: [], title: 'Pied Piper' });
 		expect(side.sent).toEqual([]);
 		expect(side.readyState).toBe(FakeSocket.CLOSED);
 		expect(client.url).toBe('ws://fake.test/');
@@ -1027,8 +1230,20 @@ describe('greet', () => {
 		const empty = client.greet('wss://other.test/');
 		const next = latest();
 		next.open();
-		next.receive({ method: 'server', params: { apron: 10, auth: [] } });
+		next.receive({ method: 'server', params: { apron: 11, auth: [] } });
 		await expect(empty).rejects.toThrow('not as an Apron server');
+	});
+
+	it('warns of an unencrypted address the browser refuses from this page, rather than saying it can’t be reached', async () => {
+		// As a browser does for `ws:` from an `https:` page (mixed content): the socket isn't even made.
+		vi.stubGlobal('WebSocket', function refused() {
+			throw new DOMException('An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.', 'SecurityError');
+		});
+		await expect(client.greet('ws://mybox.tailnet.ts.net/ws')).rejects.toThrow('Warning: "ws://" scheme is not encrypted. Make sure the network route to this server is safe by other means.');
+		vi.stubGlobal('WebSocket', function broken() {
+			throw new SyntaxError('bad');
+		});
+		await expect(client.greet('ws://mybox.tailnet.ts.net/ws')).rejects.toThrow('Can’t reach the server');
 	});
 
 	it('says an address that can’t be reached, or never answers, so', async () => {

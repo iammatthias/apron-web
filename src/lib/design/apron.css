@@ -7,12 +7,12 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
    one that fills its row, list or track (--focus-offset-inset), where an outer ring would be clipped or cross its
    neighbours. A field rings its own border, which takes the color too (.ap-field); the composer and a message being
    edited light their frame instead, and a panel's handle its border. */
-:where(.ap-btn, .ap-embed-remove, .ap-link, .ap-dialog-titlebtn, .ap-thread, .ap-composer-field, .ap-embed-card, .ap-embed-url, .ap-actions-btn, .ap-jumpbar-btn, .ap-jumpfab, .ap-sect-toggle, .ap-roomhead-back, .ap-roomhead-crumb, .ap-profile-me, .ap-shell-sidehead-return, .ap-shell-sidehead-open, .ap-field, .ap-reply, .ap-choice-item, .ap-msg-check, .ap-msg-who, .ap-member-who, .ap-iconbtn, .ap-foldpill, .ap-rchip, .ap-rpick, .ap-switch, .ap-description-toggle, .ap-attachment-rename, .ap-viewer-btn, .ap-embed-ogcard, .ap-embed-imagelink, button.ap-mention, a.ap-linkchip, .ap-pick-chip-remove, .ap-audio-play, .ap-audio-rate, .ap-audio-seek, .ap-embed-audiotitle, .ap-task):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-:where(.ap-room, .ap-room-exit, .ap-room-join, .ap-menu-item, .ap-seg-item, .ap-connect-recent-item, .ap-font-option, .ap-font-load, .ap-preferences-nav button, .ap-profedit-upload):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
+:where(.ap-btn, .ap-cmdref-use, .ap-embed-remove, .ap-link, .ap-dialog-titlebtn, .ap-thread, .ap-composer-field, .ap-embed-card, .ap-embed-url, .ap-actions-btn, .ap-jumpfab, .ap-sect-toggle, .ap-roomhead-back, .ap-roomhead-crumb, .ap-profile-me, .ap-shell-sidehead-return, .ap-shell-sidehead-open, .ap-field, .ap-reply, .ap-choice-item, .ap-msg-check, .ap-msg-who, .ap-member-who, .ap-iconbtn, .ap-foldpill, .ap-rchip, .ap-switch, .ap-description-toggle, .ap-attachment-rename, .ap-viewer-btn, .ap-embed-ogcard, .ap-embed-imagelink, .ap-embed-playtoggle, button.ap-mention, a.ap-linkchip, .ap-pick-chip-remove, .ap-audio-play, .ap-audio-rate, .ap-audio-seek, .ap-embed-audiotitle, .ap-task, .ap-spoiler):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+:where(.ap-room, .ap-room-exit, .ap-room-join, .ap-menu-item, .ap-seg-item, .ap-connect-recent-item, .ap-font-option, .ap-font-load, .ap-preferences-nav button, .ap-profedit-upload, .ap-profcard-action):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
 /* The people picker's field rings itself while its input has the keyboard, as a field does. */
 .ap-pick-field:has(.ap-pick-input:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-color: var(--focus); }
 /* Disabled — one fade, whatever the control. */
-:is(.ap-btn, .ap-iconbtn, .ap-link, .ap-rpick, .ap-seg-item, .ap-choice-item, .ap-field, .ap-viewer-btn):disabled, .ap-switch[aria-disabled='true'] { cursor: default; opacity: var(--opacity-disabled); }
+:is(.ap-btn, .ap-iconbtn, .ap-link, .ap-seg-item, .ap-choice-item, .ap-field, .ap-viewer-btn, .ap-profcard-action):disabled, .ap-switch[aria-disabled='true'] { cursor: default; opacity: var(--opacity-disabled); }
 
 /* Visually hidden, still read by screen readers: live regions, and explanations that controls refer to. */
 .ap-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -30,7 +30,7 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
  * - A field it is typed into is dir="auto" (the composer, the message editor, name and title fields).
  * The design components carry these classes and elements, so every consumer gets the rule.
  */
-:where(.ap-msg-text, .ap-description-text, .ap-welcome, .ap-connect-server-desc, .ap-servcard-description), :where(.ap-msg-text, .ap-description-text, .ap-welcome, .ap-connect-server-desc, .ap-servcard-description) :where(p, li, h1, h2, h3, h4, h5, h6, blockquote, th, td) { unicode-bidi: plaintext; text-align: start; }
+:where(.ap-msg-text, .ap-servcard-description), :where(.ap-msg-text, .ap-servcard-description) :where(p, li, h1, h2, h3, h4, h5, h6, blockquote, th, td) { unicode-bidi: plaintext; text-align: start; }
 :where(.ap-msg-sender, .ap-msg-handle, .ap-msg-system-who, .ap-notice-title, .ap-reply-who, .ap-reply-text, .ap-linkcard-step, .ap-linkcard-name, .ap-linkcard-text, .ap-room-name, .ap-room-topic, .ap-tline-text, .ap-tline-sender, .ap-thread-name, .ap-dmintro-name, .ap-roomhead-name, .ap-roomhead-crumb, .ap-roomhead-sub, .ap-profile-name, .ap-profcard-name, .ap-servcard-name, .ap-profcard-handle, .ap-profcard-bio, .ap-member-handle, .ap-reactors-name, .ap-reactors-handle, .ap-mpick-name, .ap-mpick-id, .ap-mention, .ap-emojipop-text, .ap-embed-title, .ap-embed-desc, .ap-attachment-name, .ap-viewer-title, .ap-shell-sidehead-name, .ap-connect-server-name) { unicode-bidi: plaintext; text-align: left; }
 :where([dir='rtl']) :where(.ap-msg-sender, .ap-msg-handle, .ap-msg-system-who, .ap-notice-title, .ap-reply-who, .ap-reply-text, .ap-linkcard-step, .ap-linkcard-name, .ap-linkcard-text, .ap-room-name, .ap-room-topic, .ap-tline-text, .ap-tline-sender, .ap-thread-name, .ap-dmintro-name, .ap-roomhead-name, .ap-roomhead-crumb, .ap-roomhead-sub, .ap-profile-name, .ap-profcard-name, .ap-servcard-name, .ap-profcard-handle, .ap-profcard-bio, .ap-member-handle, .ap-reactors-name, .ap-reactors-handle, .ap-mpick-name, .ap-mpick-id, .ap-mention, .ap-emojipop-text, .ap-embed-title, .ap-embed-desc, .ap-attachment-name, .ap-viewer-title, .ap-shell-sidehead-name, .ap-connect-server-name) { text-align: right; }
 
@@ -40,6 +40,11 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-btn-sm { height: var(--control-md); padding: 0 var(--space-3); }
 .ap-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .ap-btn-primary:hover:not(:disabled) { background: var(--accent); filter: var(--hover-lift); }
+/* A submit that now goes somewhere else (SignInForm's submitElsewhere): in ink, apart from the usual accent. */
+.ap-btn-primary.ap-btn-elsewhere { background: var(--ink); border-color: var(--ink); color: var(--bg-000); }
+.ap-btn-primary.ap-btn-elsewhere:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 82%, var(--bg-000)); border-color: color-mix(in srgb, var(--ink) 82%, var(--bg-000)); filter: none; }
+/* A submit that opens a new tab (SignInForm's submitNewTab): the new-tab icon after its label, a little smaller than the text. */
+.ap-btn-newtab .ap-icon { --ap-icon-size: 14px; }
 .ap-btn-ghost { background: transparent; border-color: transparent; color: var(--ink-muted); }
 .ap-btn-ghost:hover:not(:disabled) { color: var(--ink); }
 .ap-btn-danger { background: transparent; border-color: var(--danger); color: var(--danger); }
@@ -79,6 +84,10 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-iconbtn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .ap-iconbtn-lg { width: var(--control-lg); height: var(--control-lg); border-radius: var(--radius-md); }
 .ap-iconbtn-round { border-radius: var(--radius-full); }
+/* The ×, one drawing wherever something closes or goes away: 14px, or 18px at 1.8 where the icons around it are (a
+   36px button, the room header). Set here rather than at each ×, so none drifts to its own size again. */
+.ap-x { flex: none; width: 14px; height: 14px; stroke-width: 2; }
+.ap-roomhead .ap-x { width: 18px; height: 18px; stroke-width: 1.8; }
 /* A pressed toggle, or the button whose menu is open. */
 .ap-iconbtn-on, .ap-iconbtn-on:hover:not(:disabled) { background: var(--pressed); color: var(--ink); }
 .ap-iconbtn-rec, .ap-iconbtn-rec:hover { color: var(--danger); }
@@ -87,7 +96,7 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-menu-item:hover, .ap-font-option:hover, .ap-preferences-nav button:hover { background: var(--hover); }
 
 /* Avatar */
-.ap-avatar { display: inline-grid; place-items: center; flex: none; border-radius: var(--radius-full); background: var(--denim-soft); color: var(--denim); font-weight: 600; object-fit: cover; overflow: hidden; user-select: none; }
+.ap-avatar { display: inline-grid; place-items: center; flex: none; border-radius: var(--radius-full); background: var(--denim-soft); color: var(--denim); font-weight: 600; line-height: 1; object-fit: cover; overflow: hidden; user-select: none; }
 .ap-avatar-md { width: var(--avatar-md); height: var(--avatar-md); font-size: 12px; }
 .ap-avatar-sm { width: var(--avatar-sm); height: var(--avatar-sm); font-size: 9px; }
 .ap-avatar-xs { width: var(--avatar-xs); height: var(--avatar-xs); font-size: 7px; }
@@ -118,9 +127,17 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-avatar-status-lg { --presence-d: 12px; --presence-gap: 3px; }
 .ap-avatar-status > .ap-avatar { --presence-cut: calc(var(--presence-d) / 2 + var(--presence-gap)); -webkit-mask: radial-gradient(circle at calc(100% - var(--presence-d) / 2) calc(100% - var(--presence-d) / 2), transparent var(--presence-cut), #000 calc(var(--presence-cut) + .5px)); mask: radial-gradient(circle at calc(100% - var(--presence-d) / 2) calc(100% - var(--presence-d) / 2), transparent var(--presence-cut), #000 calc(var(--presence-cut) + .5px)); }
 .ap-avatar-status > .ap-presence { position: absolute; right: 0; bottom: 0; }
+/* A remote user's (`ext:remote`): a globe in the presence dot's place, larger, as a line drawing needs. */
+.ap-avatar-remote { --presence-d: 13px; --presence-gap: 1.5px; }
+.ap-avatar-remote.ap-avatar-status-sm { --presence-d: 10px; --presence-gap: 1px; }
+.ap-avatar-remote.ap-avatar-status-lg { --presence-d: 20px; --presence-gap: 2px; }
+.ap-remote-badge { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: var(--presence-d); height: var(--presence-d); border-radius: var(--radius-full); background: var(--ink-muted); color: var(--bg-000); }
+.ap-remote-badge > svg { width: 80%; height: 80%; stroke-width: 2.5; }
 
 /* Message */
 .ap-msg { position: relative; display: grid; grid-template-columns: var(--avatar-md) minmax(0, 1fr); column-gap: var(--space-3); padding: var(--space-1) var(--space-2); margin: var(--space-3) var(--space-2) 0; border-radius: var(--radius-md); }
+/* The toolbar's height (.ap-actions: a --control-md button in 3px of padding and a 1px border), for what clears it. */
+.ap-msg { --ap-actions-h: calc(var(--control-md) + 2 * (3px + 1px)); }
 .ap-msg-grouped { margin-top: 0; }
 .ap-msg:hover { background: var(--hover-soft); }
 .ap-msg-mention { background: var(--accent-soft); }
@@ -131,9 +148,18 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-msg-pinged { animation: ap-ping .9s ease-out 1; }
 @keyframes ap-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
 .ap-msg-highlighted, .ap-msg-highlighted:hover { background: var(--bg-300); }
+/* The message the composer is editing: marked, as a reply's quote is, while its text shows as sent until saved. */
+.ap-msg-editing, .ap-msg-editing:hover { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 /* The dock's slot (Message.svelte), which the toolbar moves into: no box of its own, so the toolbar sits as it would in the row. */
 .ap-msg-dock { display: contents; }
-.ap-msg-actions { position: absolute; top: -14px; inset-inline-end: var(--space-2); z-index: var(--z-float); visibility: hidden; }
+.ap-msg-actions { position: absolute; top: calc(var(--space-1) - var(--ap-actions-h)); inset-inline-end: var(--space-2); z-index: var(--z-float); visibility: hidden; }
+/* The toolbar sits just above the row, its foot on the row's top padding (--space-1), clear of its words: a link on
+   their first line stays clickable, though it covers the end of the row above's last line while there. Just below the
+   row, its head on the bottom padding, where what scrolls the row cuts it off above (the dock's observer sets it).
+   Top-anchored either way, so ⋯'s menu still opens downward. */
+.ap-msg-actions-below { top: calc(100% - var(--space-1)); }
+/* Touch's menu, its long press on the row already: over the row's top edge, wherever the observer would have it. */
+.ap-msg-held .ap-msg-actions { top: -14px; }
 /* On a touch screen a long press opens a message's menu (with Copy text), so its row takes no text selection or callout,
    which would fight it; a link, media and the editor keep the browser's own. */
 @media (hover: none) and (pointer: coarse) {
@@ -144,11 +170,11 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-msg:hover .ap-msg-actions, .ap-msg:focus-within .ap-msg-actions, .ap-msg-actions:focus-within { visibility: visible; }
 /* A message the keyboard is on (↑ ↓ from the composer): a soft fill and an ink bar at its start, the open room's and a
    mention's shape but neutral, so it never reads as a mention (a mention keeps its tint, the bar taking ink while the
-   keyboard is there); and room above it when it's scrolled to, for its toolbar, which sits over the row's top edge. */
+   keyboard is there); and room above it when it's scrolled to, for its toolbar, which sits above it. */
 .ap-msg:focus-visible { outline: none; }
 .ap-msg:not(.ap-msg-mention, .ap-msg-highlighted, .ap-msg-selected):focus-visible { background: var(--hover-soft); }
 .ap-msg:focus-visible::before { content: ''; position: absolute; inset-inline-start: var(--bar-at, 0); top: var(--bar-inset, var(--space-1)); bottom: var(--bar-inset, var(--space-1)); width: 3px; border-radius: var(--radius-full); background: var(--ink-muted); pointer-events: none; }
-.ap-msg:focus { scroll-margin-top: var(--space-8); }
+.ap-msg:focus { scroll-margin-top: calc(var(--ap-actions-h) + var(--space-1)); }
 /* While the keyboard is on a message or in its toolbar, which no tooltip reaches, each icon shows its words beside it,
    the letter of its key (`data-key`: Reply's R, Edit's E, the first of each) boxed. Not on touch, whose bar stays icons. */
 :is(.ap-msg:focus-visible, .ap-msg-actions:has(.ap-actions-btn:focus-visible)) .ap-actions:not(.ap-actions-touch) .ap-actions-icon { gap: var(--space-1); padding: 0 var(--space-2); }
@@ -183,6 +209,8 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-msg-selected .ap-msg-check { border-color: var(--accent); background: var(--accent); }
 .ap-msg-selectable .ap-msg-hovertime { visibility: visible; }
 .ap-msg-gutter { padding-top: 2px; }
+/* A follower is as tall without its time (one not sent yet) as with it, which sits 2px down: it lands without moving. */
+.ap-msg-grouped .ap-msg-gutter { min-block-size: calc(var(--leading-body) + 2px); }
 .ap-msg-hovertime { display: block; font-size: var(--text-xs); line-height: var(--leading-body); color: var(--ink-muted); text-align: right; visibility: hidden; font-variant-numeric: tabular-nums; }
 /* Mirrored, the gutter is on the right: its time lines up against the message, on the gutter's left. */
 :where([dir='rtl']) .ap-msg-hovertime { text-align: left; }
@@ -287,19 +315,88 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-msg-text p + p { margin-top: var(--space-2); }
 /* Wherever Markdown is drawn, a word too long for its line breaks rather than running out of its box, except in a
    table, whose columns would otherwise narrow to a letter. */
-:where(.ap-msg-text, .ap-description-text, .ap-welcome, .ap-connect-server-desc, .ap-servcard-description) { overflow-wrap: anywhere; }
-:where(.ap-msg-text, .ap-description-text, .ap-welcome, .ap-connect-server-desc, .ap-servcard-description) table { overflow-wrap: normal; }
+:where(.ap-msg-text, .ap-servcard-description) { overflow-wrap: anywhere; }
+:where(.ap-msg-text, .ap-servcard-description) table { overflow-wrap: normal; }
 /* Wherever Markdown is drawn, a list's items, and a nested list under its item, a little apart: a mention or link chip
    on one line clears the next's. */
-:where(.ap-msg-text, .ap-description-text, .ap-welcome, .ap-connect-server-desc, .ap-servcard-description) :is(li + li, li > :is(ul, ol)) { margin-top: var(--space-1); }
+:where(.ap-msg-text, .ap-servcard-description) :is(li + li, li > :is(ul, ol)) { margin-top: var(--space-1); }
+/* A message's list as far from the paragraphs around it as they are from each other (`p + p`), not the browser's 1em;
+   a nested list, under its item, with none below it. */
+:where(.ap-msg-text) :is(ul, ol) { margin-block: var(--space-2); }
+:where(.ap-msg-text) li > :is(ul, ol) { margin-bottom: 0; }
 .ap-msg-text a { color: var(--denim); }
-/* Who else saved a message's text (`ext:editors`): a quiet line under it. */
-.ap-msg-edited { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
+/* A link whose text isn't simply where it goes (markdown.ts, `ap-link-labelled`): one written [label](href), or a URL
+   whose host reads otherwise (another script, sent as punycode; a user name in front). Not denim, so it doesn't pass
+   for a plain link: a faint wash of its own colour behind it, like a wiki link, set off as inline code is.
+   Each line it wraps onto gets its own ends. */
+:is(.ap-msg-text, .ap-servcard-description, .ap-profcard-bio) a.ap-link-labelled { color: var(--term-cyan); background: color-mix(in srgb, var(--term-cyan) 14%, transparent); border-radius: var(--radius-sm); padding: 0 var(--space-1); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/*
+ * Edited (editedMark): a dot at the far end of a message's last line that opens into a pill saying "edited" or
+ * "edited by Name". One element paints it (.ap-msg-edited-pill): clipped to a 6px circle in --ap-edited-dot (a faint
+ * grey for the sender's own edit, amber for someone else's, `ext:editors`, rare and worth a "heads up"), and shown
+ * whole once open, at once (a pill growing out of it drew the eye), in --ap-edited-pill: the dot's own faint colour,
+ * or a faint amber, mixed with the page's ground rather than see-through, so the line it covers doesn't show through
+ * its words, which are in full ink. Around it, .ap-msg-edited paints nothing: a 24px target, so the pointer opens
+ * the pill only from the dot, never from text it rests on while reading; a long press or keyboard focus opens it from
+ * anywhere on the message. It sits on the text's last line, over it when open, so opening it moves nothing. The
+ * edited message keeps the dot's spot at its far end clear: its text stops short of it, and where its read receipts
+ * share that line (a follower's first line), they shift over. The words are drawn by CSS, so copying the text leaves them out; what follows the slash is what a screen
+ * reader says, open or not.
+ */
+.ap-msg-is-edited { --ap-edited-room: calc(6px + var(--space-2)); }
+.ap-msg-is-edited .ap-msg-main > .ap-msg-text { position: relative; padding-inline-end: var(--ap-edited-room); }
+/* Only on a follower: elsewhere its receipts sit beside the header, never on the dot's line. */
+.ap-msg-grouped.ap-msg-is-edited .ap-msg-main > .ap-msg-receipts { margin-inline-end: var(--ap-edited-room); }
+.ap-msg-edited { --ap-edited-dot: color-mix(in srgb, var(--ink-muted) 25%, transparent); --ap-edited-pill: color-mix(in srgb, var(--ink-muted) 25%, var(--bg-100)); position: absolute; inset-inline-end: -9px; inset-block-end: calc(var(--leading-body) / 2 - 12px); inline-size: 24px; block-size: 24px; user-select: none; cursor: default; }
+.ap-msg-edited-by { --ap-edited-dot: var(--warn-mark); --ap-edited-pill: color-mix(in srgb, var(--warn-mark) 30%, var(--bg-100)); }
+.ap-msg-edited-pill { position: absolute; inset-inline-end: 9px; inset-block-start: 50%; translate: 0 -50%; block-size: var(--leading-ui); padding-inline: var(--space-2); border-radius: var(--radius-full); font-family: var(--font-sans); font-size: var(--text-xs); font-weight: 400; font-style: normal; line-height: var(--leading-ui); white-space: nowrap; unicode-bidi: isolate; background: var(--ap-edited-dot); color: var(--ink); clip-path: inset(6px 0 6px calc(100% - 6px) round 3px); pointer-events: none; }
+/* Mirrored, the dot is at the line's left end, and the pill opens rightwards from it. */
+:where([dir='rtl']) .ap-msg-edited-pill { clip-path: inset(6px calc(100% - 6px) 6px 0 round 3px); }
+.ap-msg-edited-pill::before { content: 'edited'; content: 'edited' / ', edited'; }
+.ap-msg-edited-by .ap-msg-edited-pill::before { content: 'edited by '; content: 'edited by ' / ', edited by '; }
+.ap-msg-edited-by .ap-msg-edited-pill::after { content: attr(data-by); font-weight: 600; }
+/*
+ * Pending marks (PendingMarks): your actions on a row not yet confirmed, side by side at the end of its text line, in
+ * the slot the edited dot uses — that slot is only for "edited" and your unconfirmed actions. The host reserves their
+ * room (--ap-marks: count) at the end of its text block, so the text wraps short of them; the edited dot moves past
+ * them to their start. They show, and what's unconfirmed is dimmed, from the moment it's done until it's confirmed,
+ * with no fade or wait either way: dimmed once and undimmed once, never dimmed after it has shown as done.
+ */
+.ap-has-marks { --ap-marks-room: calc(var(--ap-marks) * 22px + var(--space-1)); }
+.ap-has-marks .ap-msg-main > :is(.ap-msg-text, .ap-msg-tomb) { position: relative; padding-inline-end: calc(var(--ap-marks-room) + var(--ap-edited-room, 0px)); }
+.ap-has-marks .ap-msg-edited { inset-inline-end: calc(var(--ap-marks-room) - 9px); }
+.ap-marks { position: absolute; inset-inline-end: 0; inset-block-end: calc(var(--leading-body) / 2 - 11px); display: inline-flex; flex-direction: row; font-style: normal; }
+.ap-mark { position: relative; display: inline-grid; place-items: center; inline-size: 22px; block-size: 22px; padding: 0; border: 0; border-radius: var(--radius-full); background: none; color: var(--ink-muted); cursor: pointer; }
+.ap-mark::before { content: ''; position: absolute; inset: -1px; }
+.ap-mark .ap-icon { inline-size: 14px; block-size: 14px; }
+.ap-mark:hover, .ap-mark:focus-visible { background: var(--hover-soft); }
+.ap-mark-retrying { color: var(--warn-mark); }
+.ap-mark-failed { color: var(--danger); }
+@media (pointer: coarse) { .ap-mark::before { inset: -10px -1px; } }
+/* Dimmed by colour, not opacity, so the marks inside the text block keep theirs. */
+.ap-msg-unconfirmed .ap-msg-main > :is(.ap-msg-text, .ap-msg-tomb) { color: var(--ink-muted); }
+.ap-msg-unconfirmed .ap-msg-main > :is(.ap-msg-linkcards, .ap-msg-embeds), .ap-rchip.ap-rchip-pending { opacity: var(--opacity-dim); }
+:is(.ap-msg:not(.ap-msg-dismissed) .ap-msg-edited:hover, .ap-msg:focus-visible .ap-msg-edited, .ap-msg-held .ap-msg-edited) > .ap-msg-edited-pill { clip-path: inset(0 round 9px); background: var(--ap-edited-pill); }
 /* A message whose text is still arriving (an `append` embed, §4.8.5): a quiet line under what has come so far. */
 .ap-msg-writing { display: flex; align-items: center; gap: var(--space-1_5); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-emoji { font-family: var(--font-emoji); }
 /* A custom emoji (`ext:emoji`) in text: an image as tall as the line, its width from its aspect ratio. */
 .ap-cemoji { display: inline-block; height: 1.3em; width: auto; max-width: 4em; vertical-align: -0.3em; object-fit: contain; }
+/* A spoiler (`||text||`): a bar until clicked, and again when clicked once shown (`$lib/ui/spoilers`); its title says
+   what it is. Hidden, it is as tall as a mention's chip on each line (below), hatched with the ground's
+   colour so it reads as covered. Its text is drawn in no colour, and whatever is in it (code, links, mentions, emoji)
+   not at all, so none of it shows or takes a click; drawn as written, so forced colours don't show it either. */
+.ap-spoiler { border-radius: var(--radius-sm); -webkit-box-decoration-break: clone; box-decoration-break: clone; cursor: pointer; }
+.ap-spoiler:not(.ap-spoiler-shown) { forced-color-adjust: none; padding-block: 2px; background: repeating-linear-gradient(-45deg, transparent 0 3px, color-mix(in srgb, var(--bg-100) 22%, transparent) 3px 5px) var(--ink-muted); color: transparent; }
+.ap-spoiler:not(.ap-spoiler-shown)::selection { color: transparent; }
+.ap-spoiler:not(.ap-spoiler-shown) * { visibility: hidden; }
+.ap-spoiler-shown { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+/* A hidden spoiler stays inline, wrapping with its text. Trimmed to its capitals and padded as a chip, each line is as
+   tall as one in any face; that takes trimming an inline box, which so far only Chromium does (WebKit and Gecko parse
+   text-box but trim block containers alone, or nothing), so elsewhere it is its font's box and 2px, as a chip's fallback. */
+@supports (text-box: trim-both cap alphabetic) and (not (font: -apple-system-body)) and (not (-moz-appearance: none)) {
+	.ap-spoiler:not(.ap-spoiler-shown) { text-box: trim-both cap alphabetic; padding-block: .37em; }
+}
 .ap-msg-text code { font-family: var(--font-mono); font-size: var(--text-ui); background: var(--bg-300); border-radius: var(--radius-sm); padding: 1px var(--space-1); }
 .ap-msg-text pre { font-family: var(--font-mono); font-size: var(--text-ui); line-height: var(--leading-body); background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); margin: var(--space-1) 0; overflow-x: auto; }
 .ap-msg-text pre code { background: none; padding: 0; }
@@ -356,9 +453,9 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-task-box::after { content: '\2060'; }
 .ap-msg-tomb { font-style: italic; color: var(--ink-muted); }
 .ap-msg-embeds { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); }
-/* An absent format is plain (§3.5): its line breaks kept. A Markdown body's quotes set apart on a muted ground. */
+/* An absent format is plain (§3.5): its line breaks kept. A Markdown body's quotes set apart by a thin rule, as a reply's spine is. */
 .ap-msg-plain { white-space: pre-wrap; }
-.ap-msg-text.ap-msg-markdown blockquote { margin: var(--space-2) 0; padding: var(--space-1) var(--space-3); border-inline-start: 3px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-200); color: var(--ink-muted); }
+.ap-msg-text.ap-msg-markdown blockquote { margin: var(--space-2) 0; padding: 0 0 0 var(--space-3); border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 60%, transparent); color: var(--ink-muted); }
 .ap-msg-text.ap-msg-markdown blockquote > :first-child { margin-top: 0; }
 .ap-msg-text.ap-msg-markdown blockquote > :last-child { margin-bottom: 0; }
 /* The sender's name and avatar as buttons that open their profile card, looking as they do as text. */
@@ -377,7 +474,7 @@ body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); li
 .ap-embed { display: block; max-width: min(100%, var(--embed-max-w)); border-radius: var(--radius-md); box-sizing: border-box; }
 .ap-embed-media { max-height: var(--embed-max-h); width: auto; height: auto; background: var(--bg-200); border: 1px solid var(--line); object-fit: contain; }
 .ap-embed-card { display: flex; flex-direction: column; gap: var(--space-0_5); min-width: 240px; padding: var(--space-3) var(--space-4); background: var(--bg-200); border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
-a.ap-embed-card:hover { background: var(--hover); }
+a.ap-embed-card:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 .ap-embed-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-embed-detail { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-embed-kind { font-family: var(--font-mono); font-size: var(--text-ui); line-height: var(--leading-field); color: var(--ink); }
@@ -399,10 +496,10 @@ a.ap-embed-card:hover { background: var(--hover); }
 .ap-thread-2 { flex-direction: column; align-items: stretch; gap: var(--space-0_5); border-radius: var(--radius-md); padding: var(--space-1) var(--space-3) var(--space-1_5) var(--space-2); max-width: min(100%, 520px); }
 /* Its preview lines (ThreadLines), a step larger than the sidebar's, in ink with the icons muted. */
 .ap-thread .ap-tline { margin-top: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink); }
-.ap-thread .ap-tline > svg { color: var(--ink-muted); }
+.ap-thread .ap-tline-icon { color: var(--ink-muted); }
 .ap-thread .ap-tline-sender { font-weight: 600; }
 .ap-thread-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.ap-thread-name::before { content: "↳ "; }
+.ap-thread-name::before { content: "↳ "; content: "↳ " / ""; }
 .ap-thread-faces + .ap-thread-name::before { content: none; }
 .ap-thread-name .ap-lock { margin: 0 4px 0 0; }
 /* A private thread's card, in plum: its title and lock take the hue, its preview lines stay in ink. */
@@ -454,7 +551,7 @@ a.ap-embed-card:hover { background: var(--hover); }
 .ap-composer-recdot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--danger); animation: ap-blink 1s steps(1) infinite; }
 .ap-composer-rectime { font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 @keyframes ap-blink { 50% { opacity: .25; } }
-.ap-composer .ap-btn { border-radius: var(--radius-sm); }
+:is(.ap-composer, .ap-draft-undo) .ap-btn { border-radius: var(--radius-sm); }
 .ap-composer-field { flex: 1; box-sizing: border-box; height: var(--control-md); field-sizing: content; min-height: var(--control-md); max-height: 200px; resize: none; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); line-height: var(--leading-body); padding: 3px var(--space-1); }
 .ap-composer-field::placeholder { color: var(--ink-muted); }
 .ap-composer-field:focus-visible { outline: 0; }
@@ -467,15 +564,56 @@ a.ap-embed-card:hover { background: var(--hover); }
 /* The rich field (editable): a plain-text editable whose mentions are chips; it sizes like the textarea. */
 .ap-composer-editable { position: relative; height: auto; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
 /* On one line, however long the room or thread's name: out of the flow, over the field's padding, cut short. */
-.ap-composer-editable-empty::before { content: attr(data-placeholder); position: absolute; inset: 0; padding: inherit; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-muted); pointer-events: none; }
-.ap-composer-editable .ap-mention { white-space: nowrap; cursor: default; user-select: all; }
-/* The autocomplete picker anchors to the composer's row and grows upward. */
-.ap-composer-wrap { position: relative; }
+.ap-composer-editable-empty::before { content: attr(data-placeholder); content: attr(data-placeholder) / ""; position: absolute; inset: 0; padding: inherit; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-muted); pointer-events: none; }
+.ap-composer-editable .ap-mention { padding-block: 2px; white-space: nowrap; cursor: default; user-select: all; }
+/* A mention that won't reach anyone as the draft would go (not in the room, and not to be added): greyed. */
+.ap-composer-editable .ap-mention.ap-mention-quiet { background: color-mix(in srgb, var(--ink-muted) 14%, transparent); color: var(--ink-muted); }
+.ap-composer-editable .ap-mention-role.ap-mention-quiet { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 45%, transparent); }
+/*
+ * The composer's row, under the draft's files and link previews, which the autocomplete picker anchors to and grows
+ * upward from, so it opens above them rather than over them. A column that can shrink: where the pane is too short for a
+ * long draft at its full 200px (a small phone with its keyboard up), the composer gives way rather than run on under the
+ * keyboard, taking what is left, its field scrolled, so the line being written and Send stay in view.
+ */
+.ap-composer-wrap { position: relative; display: flex; flex-direction: column; }
+.ap-composer-wrap, .ap-composer-grown { min-height: 0; }
 /* Send counting down a wait on sending (`waitUntil`), after an hourglass: figures that don't shift as they count. */
 .ap-btn.ap-composer-wait { font-variant-numeric: tabular-nums; }
-/* Above the field: the message being replied to, with Cancel reply */
-.ap-composer-reply { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-4); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); }
-.ap-composer-reply-text { min-width: 0; overflow-wrap: anywhere; }
+/*
+ * Send while a message is on its way (`sending`): after a moment, so a quick one doesn't flash, a spinner takes its
+ * label's place, the label keeping the button's width. Without motion it turns slowly, as the timeline's does.
+ */
+.ap-composer-sending { position: relative; }
+.ap-composer-send-label { animation: ap-hide 0s 300ms both; }
+/* Something under way whose end isn't known: the timeline's loading pill, a queued action's try. */
+.ap-spinner { flex: none; width: 12px; height: 12px; box-sizing: border-box; border-radius: var(--radius-full); border: 2px solid color-mix(in srgb, var(--ink-muted) 35%, transparent); border-top-color: var(--accent); animation: ap-spin .8s linear infinite; }
+@keyframes ap-spin { to { transform: rotate(360deg); } }
+.ap-composer-spin { position: absolute; inset: 0; margin: auto; width: 10px; height: 10px; border-radius: var(--radius-full); border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: ap-hide 0s 300ms reverse both, ap-spin .8s linear infinite; }
+@keyframes ap-hide { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .ap-spinner { animation-duration: 2.4s; } .ap-composer-spin { animation-duration: 0s, 2.4s; } }
+/*
+ * The message being replied to: a tab on the field's top edge, its border running on into the field's and lighting with
+ * it, so it reads as part of the draft. One line: the reply icon, "Replying to", the sender's face and name, then their
+ * text cut short, and an × (Cancel reply) at its end. Where the pane is narrow, "Replying to" is left to the icon (and
+ * to screen readers) so the text keeps some room.
+ */
+.ap-composer-reply { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) var(--space-4) 0; padding-inline: var(--space-3) var(--space-0_5); background: var(--bg-300); border: 1px solid var(--line-strong); border-block-end: 0; border-start-start-radius: var(--radius-lg); border-start-end-radius: var(--radius-lg); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); }
+/* Lit as one with the field, whichever of them has the focus (the field, or the tab's ×); not the files above them. */
+.ap-composer-reply:is(:focus-within, :has(+ .ap-composer-replying:focus-within)), .ap-composer-reply:focus-within + .ap-composer-replying { border-color: var(--focus); }
+.ap-composer-reply-icon { flex: none; width: 15px; height: 15px; }
+.ap-composer-reply-text { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1_5); }
+.ap-composer-reply-label, .ap-composer-reply-text > .ap-avatar { flex: none; }
+/* The tab's text as a button (`onquote`): it goes to the message, and reads as text until pointed at. */
+.ap-composer-reply-jump { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ap-composer-reply-jump:hover .ap-composer-reply-quote, .ap-composer-reply-jump:focus-visible .ap-composer-reply-quote { text-decoration: underline; }
+.ap-composer-reply-who { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
+.ap-composer-reply-quote { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-composer-reply > .ap-iconbtn { flex: none; }
+.ap-composer-replying { margin-top: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
+.ap-composer-reply:has(+ .ap-composer-disabled) { opacity: var(--opacity-disabled); }
+@container (max-width: 560px) {
+	.ap-composer-reply-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* Previews of the draft's links, above the field; each can be removed before sending. */
 .ap-composer-previews { display: flex; gap: var(--space-3); overflow-x: auto; padding: var(--space-3) var(--space-4) var(--space-2); }
 .ap-composer-preview { position: relative; flex: 0 1 320px; min-width: 0; }
@@ -498,12 +636,13 @@ a.ap-embed-card:hover { background: var(--hover); }
 /*
  * The full panel, for writing at length: the composer takes three quarters of its pane, in the flow, and the timeline
  * the rest above it, at its latest, with the notices and asks between them as ever; at least a few lines of it, where
- * the pane is short (a phone's keyboard up). The same form, laid out on a grid: its head (formatting, Write and
- * Preview, Collapse) on top, the field filling the middle, and the attach, microphone and emoji buttons, the keys that
- * send and Send at its foot.
+ * the pane is short (a phone's keyboard up). The room's description makes way for it (the page leaves it out), and
+ * should the rest still not fit, it shrinks rather than run its foot off the pane. The same form, laid out on a grid:
+ * its head (formatting, Write and Preview, Collapse) on top, the field filling the middle, and the attach, microphone
+ * and emoji buttons, the keys that send and Send at its foot.
  */
-.ap-composer-full { flex: none; display: flex; flex-direction: column; height: 75%; max-height: calc(100% - var(--header-h) - 3 * var(--space-8)); }
-.ap-composer-full > .ap-composer-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ap-composer-full { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; height: 75%; max-height: calc(100% - var(--header-h) - 3 * var(--space-8)); }
+.ap-composer-full > .ap-composer-wrap { flex: 1; }
 .ap-composer-full .ap-composer { flex: 1; min-height: 0; display: grid; grid-template: "head head head head" auto "body body body body" minmax(0, 1fr) "start end keys send" auto / auto auto minmax(0, 1fr) auto; align-items: center; gap: 0; padding: 0; overflow: hidden; }
 /* A Markdown field's head, on the full panel and a MarkdownEditor alike: its formatting, then Write and Preview at its end. */
 .ap-mdhead { grid-area: head; display: flex; align-items: center; gap: var(--space-0_5); padding: var(--space-1_5) var(--space-2); border-bottom: 1px solid var(--line); }
@@ -515,7 +654,9 @@ a.ap-embed-card:hover { background: var(--hover); }
 /* One row, which scrolls sideways where the pane is too narrow for every button (a phone), rather than wrapping under the view switch. */
 .ap-composer-format { display: flex; align-items: center; gap: var(--space-0_5); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ap-composer-format > * { flex: none; }
-.ap-composer-format-sep { width: 1px; height: var(--space-4); margin: 0 var(--space-1); background: var(--line); }
+.ap-composer-format-group { display: flex; align-items: center; gap: var(--space-0_5); }
+/* A border, not a background, which forced colors would paint as the page. */
+.ap-composer-format-sep { width: 0; height: var(--space-4); margin: 0 var(--space-1); border-inline-start: 1px solid var(--line); }
 .ap-composer-full :is(.ap-composer-field, .ap-composer-recording, .ap-composer-rendered) { grid-area: body; align-self: stretch; min-height: 0; border-bottom: 1px solid var(--line); }
 .ap-composer-full .ap-composer-field { height: auto; max-height: none; overflow-y: auto; padding: var(--space-3) var(--space-4); }
 .ap-composer-full .ap-composer-recording { height: auto; padding: 0 var(--space-4); }
@@ -549,71 +690,117 @@ a.ap-embed-card:hover { background: var(--hover); }
 .ap-room-topic { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 /* A thread's preview lines under its title: its description, then its latest message, each marked by an icon so either reads alone. */
 .ap-tline { display: flex; align-items: center; gap: var(--space-1); min-width: 0; margin-top: 1px; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
-.ap-tline > svg { flex: none; width: 12px; height: 12px; }
+.ap-tline-icon { display: flex; flex: none; --ap-icon-size: 12px; }
 .ap-tline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-tline-sender { color: var(--ink); font-weight: 500; }
 /* A description given more than a line keeps its line breaks, up to --ap-tline-lines, its icon beside the first. */
 .ap-tline-multi { align-items: flex-start; }
-.ap-tline-multi > svg { margin-top: calc((1lh - 12px) / 2); }
+.ap-tline-multi > .ap-tline-icon { margin-top: calc((1lh - 12px) / 2); }
 .ap-tline-multi .ap-tline-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ap-tline-lines); line-clamp: var(--ap-tline-lines); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-room-unread .ap-tline-latest { color: var(--ink); }
-/* A private room (§4.2.4): a small lock beside its name, wherever the name shows. */
-.ap-lock { flex: none; display: inline-block; width: 12px; height: 12px; margin-inline-start: var(--space-1); vertical-align: -1px; color: var(--ink-muted); }
-.ap-count { flex: none; min-width: 20px; height: 20px; padding: 0 var(--space-1_5); box-sizing: border-box; border-radius: var(--radius-full); background: var(--accent); color: var(--on-accent); font-size: var(--text-sm); line-height: var(--leading-field); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+/* A private room (§4.2.4): a small lock beside its name, wherever the name shows; shared with other servers
+   (`ext:remote`), a globe after the name and its lock. */
+.ap-lock, .ap-shared { --ap-icon-size: 12px; flex: none; margin-inline-start: var(--space-1); color: var(--ink-muted); }
+/* Hosted on another server (a mirror room): the globe shaded, where one hosted here and shared out is outlined. */
+.ap-shared-remote circle { fill: currentColor; fill-opacity: .35; }
+.ap-count { --ap-pill-h: 20px; flex: none; min-width: 20px; padding-inline: var(--space-1_5); border-radius: var(--radius-full); background: var(--accent); color: var(--on-accent); font-size: var(--text-sm); line-height: var(--leading-field); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* StatusBanner */
-/* Even on both sides; a button at the end (`ap-status-action`) takes the right side closer, its own padding making up the rest. */
-.ap-status { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-full); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink); }
-.ap-status-action { padding-inline-end: var(--space-2); }
+/* StatusBanner — a pill, --control-md tall plus --pill-inset each side, whatever it holds: its lead (a dot or an icon,
+   centred in a --control-md slot) and its controls (--control-md, round) each sit --pill-inset from the edge, so they
+   follow its curve; the words go between, with room for their own end where there's no control. */
+.ap-status { display: flex; align-items: flex-start; gap: var(--space-1); padding-block: var(--space-2); padding-inline: calc(var(--pill-inset) - 1px) var(--space-4); background: var(--ground); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink); }
+.ap-status-action { padding-inline-end: calc(var(--pill-inset) - 1px); }
 .ap-status-text { flex: 1; }
-.ap-status-dot { width: 8px; height: 8px; border-radius: var(--radius-full); flex: none; }
+.ap-status-action .ap-status-text { margin-inline-end: var(--space-1); }
+/* Its controls take no height of their own: pulled into the padding, the pill stays as tall with them as without.
+   Its lead and controls sit on the first line, so when the words wrap they stay by the start of them, as a card's do. */
+.ap-status .ap-iconbtn { flex: none; height: var(--control-md); margin-block: calc((var(--leading-ui) - var(--control-md)) / 2); }
+.ap-status .ap-iconbtn { width: var(--control-md); }
+.ap-status-dot { width: 8px; height: 8px; margin: calc((var(--leading-ui) - 8px) / 2) calc((var(--control-md) - 8px) / 2); border-radius: var(--radius-full); flex: none; }
 .ap-status-ok { background: var(--ok); }
 .ap-status-warn { background: var(--warn); }
 .ap-status-danger { background: var(--danger); }
+/* Offline (no network): nothing is wrong here, so no coloured dot; a muted cloud says it. */
+.ap-status-icon { flex: none; width: 16px; height: 16px; margin: calc((var(--leading-ui) - 16px) / 2) calc((var(--control-md) - 16px) / 2); color: var(--ink-muted); }
 
 /* RateLimitNotice — a StatusBanner for a request the server refused for a while (`retry_after`): a ring in place of the dot
    that empties as the wait runs out (a clock for a wait of an hour or more), and the time left, which doesn't shift as it counts. */
-.ap-wait-ring { flex: none; width: 20px; height: 20px; fill: none; stroke-width: 3; }
+.ap-wait-ring { flex: none; width: 20px; height: 20px; margin: -1px calc((var(--control-md) - 20px) / 2); fill: none; stroke-width: 3; }
 .ap-wait-track { stroke: var(--line); }
 .ap-wait-fill { stroke: var(--warn); stroke-linecap: round; transition: stroke-dashoffset var(--duration-tick) linear; }
-.ap-wait-clock { flex: none; color: var(--warn); }
-.ap-wait-time { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-.ap-wait-close { width: var(--control-xs); height: var(--control-xs); margin: -2px 0; flex: none; }
+.ap-wait-clock { flex: none; width: 16px; height: 16px; margin: calc((var(--leading-ui) - 16px) / 2) calc((var(--control-md) - 16px) / 2); color: var(--warn); }
+/* Whole: it shares the line where it fits, else goes under, never broken mid-sentence. */
+.ap-wait-time { display: inline-block; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+
+/*
+ * Nested surfaces — a pill or a card names its ground (--ground), its corner (--nest-r) and how far in its controls sit
+ * (--nest-inset). What's inside follows them, rather than a fixed grey and a fixed corner:
+ * - a control's corner is the outer one less the inset, never under --radius-sm: round in a pill, --radius-sm in a card;
+ * - quiet words are the ink mixed into the ground, so they keep the ground's hue and their contrast on it;
+ * - in a card, a control under the pointer is the ground with a tenth of its own colour: a deeper peach on peach, deeper
+ *   plum on plum, never grey on a hue;
+ * - in a pill, which is grey, a round icon button under the pointer lifts to the page's ground: a darker grey on grey
+ *   would barely show.
+ */
+.ap-status { --ground: var(--bg-200); --nest-r: var(--radius-pill); --nest-inset: var(--pill-inset); }
+.ap-jumpbar { --ground: var(--bg-200); --nest-r: var(--radius-pill); --nest-inset: var(--pill-inset); }
+.ap-banner { --ground: var(--accent-soft); --nest-r: var(--radius-lg); --nest-inset: var(--space-2); }
+.ap-nudge, .ap-selbar { --ground: var(--bg-200); --nest-r: var(--radius-lg); --nest-inset: var(--space-2); }
+.ap-addedbar { --ground: color-mix(in srgb, var(--private-soft) 70%, var(--bg-100)); --nest-r: var(--radius-lg); --nest-inset: var(--space-2); }
+:is(.ap-status, .ap-jumpbar, .ap-banner, .ap-nudge, .ap-selbar, .ap-addedbar) { --ink-muted: color-mix(in oklab, var(--ink) 70%, var(--ground)); --radius-nested: max(var(--radius-sm), calc(var(--nest-r) - var(--nest-inset))); }
+:is(.ap-status, .ap-jumpbar, .ap-banner, .ap-nudge, .ap-selbar, .ap-addedbar) :is(.ap-btn, .ap-iconbtn) { border-radius: var(--radius-nested); }
+:is(.ap-banner, .ap-nudge, .ap-selbar, .ap-addedbar) .ap-btn:not(.ap-btn-primary):hover:not(:disabled) { background: var(--wash); }
+/* On a coloured ground (a private room's header, a message that mentions you, a selected message), controls hover and
+   press in --wash rather than the page's greys, which would sit grey on the colour. */
+:is(.ap-roomhead-private, .ap-msg-mention, .ap-msg-selected) { --hover: var(--wash); --pressed: var(--wash-strong); }
+/* Surfaces that float over the row on their own neutral fill (the message toolbar and its menus, the header's room menu,
+   autocomplete) keep the page's greys, so they look the same in every room and on every message. */
+:is(.ap-roomhead-private, .ap-msg-mention, .ap-msg-selected) :is(.ap-actions, .ap-menu, .ap-mpick) { --hover: var(--bg-300); --pressed: var(--bg-300); }
+/* A reaction there rests in --wash too, and hovers a step up. */
+:is(.ap-msg-mention, .ap-msg-selected) .ap-rchip:not(.ap-rchip-mine) { background: var(--wash); }
+:is(.ap-msg-mention, .ap-msg-selected) :is(.ap-mark:hover, .ap-mark:focus-visible) { background: var(--wash); }
+:is(.ap-msg-mention, .ap-msg-selected) .ap-rchip:not(.ap-rchip-mine):hover:not([aria-disabled='true']) { background: var(--wash-strong); }
+/* An icon button that does something (retry, stop, back: IconButton) shows its shape with --wash; the × to dismiss stays bare. */
+:is(.ap-status, .ap-jumpbar, .ap-banner, .ap-nudge, .ap-selbar, .ap-addedbar) .ap-iconbtn-soft { background: var(--wash); }
+/* An icon button (×, retry, stop) in any pill or card lifts to the page's own colour, one way everywhere. */
+:is(.ap-status, .ap-banner, .ap-nudge, .ap-selbar, .ap-addedbar) .ap-iconbtn:hover:not(:disabled) { background: var(--bg-100); color: var(--ink); box-shadow: var(--shadow-chosen); }
 @media (prefers-reduced-motion: reduce) { .ap-wait-fill { transition: none; } }
 /* ActionBanner — a floating notice that offers one thing to do (a new version: Reload), on the accent */
-.ap-banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: var(--radius-lg); box-shadow: var(--shadow-popover); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
+.ap-banner { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--nest-inset); background: var(--ground); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: var(--radius-lg); box-shadow: var(--shadow-popover); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-banner-icon, .ap-nudge-icon { flex: none; display: grid; place-items: center; width: var(--control-md); height: var(--control-md); border-radius: var(--radius-full); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-.ap-banner-text { flex: 1; min-width: 0; display: grid; }
-.ap-banner-title { font-weight: 600; }
-.ap-banner-detail { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
+/* Its buttons stay at the top, on the title's line, however many lines the words take: a detail that comes and goes
+   (an unsent message) never moves them under the pointer. */
+.ap-banner-text { flex: 1; min-width: 0; display: grid; padding-top: calc((var(--control-md) - var(--leading-ui)) / 2); }
+/* A card's title and the line under it (ActionBanner, Nudge). */
+:is(.ap-banner-title, .ap-nudge-title) { font-weight: 600; }
+:is(.ap-banner-detail, .ap-nudge-detail) { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-banner-actions { flex: none; display: flex; gap: var(--space-1); }
-.ap-banner .ap-btn-ghost { color: var(--ink-muted); }
-.ap-banner .ap-btn-ghost:hover:not(:disabled) { color: var(--ink); }
-/* Floating at the top centre of the page, over everything; on phones, across the top. */
+/* A card's quiet choice (Later, Not now) in its muted ink, full ink on hover. */
+:is(.ap-banner, .ap-nudge-actions) .ap-btn-ghost { color: var(--ink-muted); }
+:is(.ap-banner, .ap-nudge-actions) .ap-btn-ghost:hover:not(:disabled) { color: var(--ink); }
+/* Floating at the top centre of the page, over everything, as wide as its words. */
 .ap-banner-float { position: fixed; z-index: var(--z-banner); top: var(--space-4); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(var(--toast-max-w), calc(100% - var(--space-8))); }
-@media (max-width: 719px) { .ap-banner-float { left: var(--space-4); right: var(--space-4); transform: none; width: auto; max-width: none; } }
-/* Nudge — a small offer made once, when it's useful (turning on notifications at your first mention); it can point at the control that changes it later */
+/* Nudge — a small offer made once, when it's useful (turning on notifications at your first mention or reply); it can point at the control that changes it later */
 .ap-nudge { position: relative; display: grid; gap: var(--space-3); width: var(--nudge-w); max-width: 100%; box-sizing: border-box; padding: var(--space-3); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
-.ap-nudge-pointer::after { content: ''; position: absolute; inset-inline-start: var(--ap-nudge-tip, var(--space-6)); bottom: -6px; width: 10px; height: 10px; background: var(--bg-200); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg); }
+.ap-nudge-pointer::after { content: ''; position: absolute; inset-inline-start: var(--ap-nudge-tip, var(--space-6)); bottom: -6px; width: 10px; height: 10px; background: var(--ground); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg); }
 .ap-nudge-top { display: flex; align-items: flex-start; gap: var(--space-3); }
 .ap-nudge-text { flex: 1; min-width: 0; display: grid; gap: var(--space-0_5); }
-.ap-nudge-title { font-weight: 600; }
-.ap-nudge-detail { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 /* Steps to follow, under its detail: numbered, each naming what to tap in bold, with its icon where the browser shows one. */
 .ap-nudge-steps { display: grid; gap: var(--space-1); margin: var(--space-1) 0 0; padding-inline-start: var(--space-4); font-size: var(--text-sm); line-height: var(--leading-sm); }
 .ap-nudge-steps b { font-weight: 600; white-space: nowrap; }
-.ap-nudge-glyph { width: 14px; height: 14px; margin-inline: 1px 3px; vertical-align: -2px; }
+.ap-nudge-glyph { --ap-icon-size: 14px; margin-inline: 1px 3px; }
 .ap-nudge-actions { display: flex; justify-content: flex-end; gap: var(--space-1); }
-.ap-nudge-actions .ap-btn-ghost { color: var(--ink-muted); }
-.ap-nudge-actions .ap-btn-ghost:hover:not(:disabled) { color: var(--ink); }
 
 /* MessageActions — floating toolbar on message hover/focus */
 .ap-actions { display: inline-flex; gap: var(--space-0_5); padding: 3px; background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-float); }
+.ap-actions-btn[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: default; }
 .ap-actions-btn { font: inherit; font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 500; min-width: var(--control-md); height: var(--control-md); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); cursor: pointer; }
 .ap-actions-btn:hover { background: var(--hover); color: var(--ink); }
 .ap-actions-danger:hover { color: var(--danger); }
-/* ActionIcons: lucide's stroke, sized where each sits. */
-.ap-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Lucide's icons, inlined at build time (scripts/lucide-inline.ts): lucide's own attributes, but for the size, set once here. */
+.lucide { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* An icon (Icons): 16px unless where it sits sets --ap-icon-size (and --ap-icon-stroke, to draw a small one bolder). */
+.ap-icon { flex: none; width: var(--ap-icon-size, 16px); height: var(--ap-icon-size, 16px); fill: none; stroke: currentColor; stroke-width: var(--ap-icon-stroke, 2); stroke-linecap: round; stroke-linejoin: round; }
 .ap-actions-touch .ap-icon { width: 20px; height: 20px; }
 /* An action shown as its icon, its name in the tooltip, and its words in the markup: shown in a wide pane, for the keyboard (above), and in the menu. */
 .ap-actions-icon { display: inline-flex; align-items: center; justify-content: center; padding: 0; }
@@ -626,6 +813,9 @@ a.ap-embed-card:hover { background: var(--hover); }
 /* Touch's toolbar, opened by a long press: buttons a finger can hit. ⋯ opens every action as a menu, one row each, here and with a pointer. */
 .ap-actions-touch .ap-actions-btn { min-width: var(--control-xl); height: var(--control-xl); padding: 0 var(--space-3); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink); }
 .ap-actions-menu { flex-direction: column; align-items: stretch; min-width: 12rem; border-radius: var(--radius-lg); }
+/* Opened upward, near the bottom of the timeline: its foot where the toolbar's was (--ap-actions-foot, its height). Out of
+   flow, its box (.ap-msg-actions) has no width left: max-content keeps it as wide as it is opened downward, its rows unwrapped. */
+.ap-actions-up { position: absolute; inset-inline-end: 0; bottom: calc(-1 * var(--ap-actions-foot)); width: max-content; }
 .ap-actions-menu .ap-actions-btn { border-radius: var(--radius-sm); text-align: start; }
 .ap-actions-menu .ap-actions-danger { color: var(--danger); }
 .ap-actions-row { display: flex; align-items: center; gap: var(--space-3); }
@@ -643,16 +833,25 @@ a.ap-embed-card:hover { background: var(--hover); }
 .ap-actions-menu .ap-actions-sep { align-self: stretch; width: auto; height: 1px; margin: var(--space-1) 0; }
 
 /* JumpBar — bar above the composer, or a floating button */
-.ap-jumpbar { display: flex; align-items: center; gap: var(--space-3); margin: 0 var(--space-4); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-full); box-shadow: var(--shadow-float); font-size: var(--text-ui); line-height: var(--leading-ui); }
-.ap-jumpbar-text { flex: 1; color: var(--ink-muted); }
-.ap-jumpbar-btn { font: inherit; font-weight: 600; height: var(--control-md); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--denim); cursor: pointer; }
-.ap-jumpbar-btn:hover { background: var(--hover); }
+/* A pill like StatusBanner's: the @ in its lead slot and the jump's arrow each --pill-inset from the edge, the words cut
+   short between them rather than wrapping. On the mention's rust throughout, as the message it lands on is. */
+.ap-jumpbar { display: flex; align-items: center; gap: var(--space-1); box-sizing: border-box; height: calc(var(--control-md) + 2 * var(--pill-inset)); margin: 0 var(--space-4); padding: calc(var(--pill-inset) - 1px); background: var(--ground); border: 1px solid color-mix(in oklab, var(--ground), var(--accent) 45%); border-radius: var(--radius-pill); box-shadow: var(--shadow-float); font-size: var(--text-ui); line-height: var(--leading-ui); }
+/* A 20px disc in a --control-md slot. The @ sits low in its line in every face tried (0.6–1.25px): raised 1px, it's
+   within half a pixel of the middle in each. */
+.ap-jumpbar-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-inline: calc((var(--control-md) - 20px) / 2); border-radius: var(--radius-full); background: var(--accent); color: var(--on-accent); font-size: var(--text-sm); line-height: 1; font-weight: 600; }
+.ap-jumpbar-text { flex: 1 1 auto; min-width: 0; margin-inline-end: var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+/* The jump: a round arrow in the end slot, pointing down to the mention, in the accent's wash. Its hit area covers the
+   whole pill (::after, anchored to the pill), so the pill is the button; under the pointer the arrow fills with the accent. */
+.ap-jumpbar-at { position: relative; cursor: pointer; }
+.ap-jumpbar-go { position: static; flex: none; color: var(--accent); }
+.ap-jumpbar-go::after { content: ''; position: absolute; inset: -1px; border-radius: var(--radius-pill); }
+.ap-jumpbar-at:hover .ap-jumpbar-go, .ap-jumpbar-go:focus-visible { background: var(--accent); color: var(--on-accent); }
 .ap-jumpfab { position: relative; width: var(--control-xl); height: var(--control-xl); display: grid; place-items: center; border-radius: var(--radius-full); border: 1px solid var(--line-strong); background: var(--bg-200); color: var(--ink); font-size: 18px; cursor: pointer; box-shadow: var(--shadow-float); }
 .ap-jumpfab:hover { background: var(--hover); }
 .ap-jumpfab-count { position: absolute; top: -8px; left: 50%; transform: translateX(-50%); }
 /* Docked in a pane: the bar centred at the timeline's width; the button's anchor has no height, so it floats over the timeline's corner. */
 .ap-jump-dock { display: flex; justify-content: center; margin-bottom: var(--space-2); }
-.ap-jump-dock .ap-jumpbar { width: min(100%, var(--timeline-max-w)); }
+.ap-jump-dock .ap-jumpbar { min-width: 0; max-width: min(100% - 2 * var(--space-4), var(--timeline-max-w)); }
 .ap-jump-dock-fab { position: relative; height: 0; z-index: var(--z-raised); }
 .ap-jump-dock-fab .ap-jumpfab { position: absolute; inset-inline-end: var(--space-4); bottom: var(--space-3); }
 
@@ -670,19 +869,48 @@ a.ap-embed-card:hover { background: var(--hover); }
 @keyframes ap-roomhead-updating-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ap-roomhead-updating { animation: none; } .ap-roomhead-updating::after { width: 100%; opacity: var(--opacity-dim); animation: none; } }
 .ap-roomhead-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-3); }
+.ap-roomhead-text-opens { cursor: pointer; }
 .ap-roomhead-name { margin: 0; font-size: var(--text-body); line-height: var(--leading-field); font-weight: 600; white-space: nowrap; }
 .ap-roomhead-sub { margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-roomhead-typing { color: var(--denim); }
 /* The back buttons: header icon buttons in the link's blue, which they keep under the pointer; their chevrons turn round under dir="rtl". */
 .ap-roomhead-back, .ap-shell-sidehead-return { color: var(--denim); }
-:where([dir='rtl']) :is(.ap-roomhead-back, .ap-shell-sidehead-return) svg { transform: scaleX(-1); }
+:where([dir='rtl']) :is(.ap-roomhead-back, .ap-shell-sidehead-return, .ap-status-back) svg { transform: scaleX(-1); }
 .ap-roomhead-back:hover:not(:disabled), .ap-shell-sidehead-return:hover:not(:disabled) { color: var(--denim); }
-@container (max-width: 560px) { .ap-roomhead-text { flex-direction: column; align-items: stretch; gap: 0; } }
+@container (max-width: 560px) {
+	.ap-roomhead-text { flex-direction: column; align-items: stretch; gap: 0; }
+	.ap-roomhead-subtail { display: none; }
+	/* Its faces on the name's line, at the top left, not centred on the name and the line under it. */
+	.ap-roomhead:has(> .ap-roomhead-text > .ap-roomhead-sub) > .ap-roomhead-faces { margin-block-end: var(--leading-sm); }
+}
 /* The ‹ back to the rooms list, and typing in the subtitle, are for phones: wider, the rooms list is beside the pane and typing shows above the composer. */
 .ap-roomhead-back, .ap-roomhead-typing { display: none; }
-.ap-roomhead-members, .ap-roomhead-description { flex: none; }
+.ap-roomhead-members, .ap-roomhead-description, .ap-roomhead-close, .ap-roomhead-actions { flex: none; }
+.ap-roomhead-description { --ap-icon-size: 15px; }
+/* The description being edited (DescriptionSheet): the title a field on the editor's column, half its width, a name not a
+   paragraph; the field drawn as the editor's box is, so the two read as one form. A thread's keeps its room before it. */
+.ap-roomhead-edit { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); }
+/* On the column's edge (`--ap-doc-start`), less the header's own inset (`--ap-roomhead-start`: wider with the sidebar
+   shut, clear of its toggle). */
+.ap-roomhead-title { flex: 0 1 23rem; min-width: 0; height: var(--control-xl); margin-inline-start: max(0px, var(--ap-doc-start, var(--space-4)) - var(--ap-roomhead-start, var(--space-4))); padding: 0 var(--space-3); font-size: var(--text-body); font-weight: 600; }
+.ap-roomhead-crumb ~ .ap-roomhead-title { margin-inline-start: 0; }
+.ap-roomhead-edit .ap-roomhead-sep { margin-inline: calc(-1 * var(--space-2)); }
+.ap-roomhead-draft { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; font-size: var(--text-sm); color: var(--ink-muted); white-space: nowrap; }
+.ap-roomhead-actions { display: inline-flex; align-items: center; gap: var(--space-2); }
+.ap-roomhead-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--danger); }
+.ap-roomhead-dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--accent); }
+@container (max-width: 560px) {
+	.ap-roomhead-title { flex: 1; margin-inline-start: 0; }
+	.ap-roomhead-draft { gap: 0; }
+	.ap-roomhead-draft-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* The name opens the description as Description does, so pointing at the name lights Description as pointing at it would. */
+.ap-roomhead-text-opens:hover ~ .ap-roomhead-show:not(:disabled) { background: var(--hover); color: var(--ink); }
+/* Description, once the description put away is edited: drawn in the description's blue, hovered or not (itself, or the
+   name), with no mark of its own. Not the accent unread rooms and mentions wear: fine to leave. */
+.ap-roomhead-description-updated, .ap-roomhead-description-updated:hover:not(:disabled), .ap-roomhead-text-opens:hover ~ .ap-roomhead-show.ap-roomhead-description-updated { color: var(--denim); }
 /* With something new elsewhere, the ‹ becomes the point of a tag holding the count: ink for unread, orange with an @ for a mention, as in the rooms list. */
-.ap-roomhead-tag { position: relative; display: inline-flex; align-items: center; height: var(--control-xs); padding: 0 var(--space-2); padding-inline-start: 3px; border-radius: 0; border-start-end-radius: var(--radius-sm); border-end-end-radius: var(--radius-sm); isolation: isolate; font-size: var(--text-sm); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ap-roomhead-tag { --ap-pill-h: var(--control-xs); position: relative; padding-inline: 3px var(--space-2); border-radius: 0; border-start-end-radius: var(--radius-sm); border-end-end-radius: var(--radius-sm); isolation: isolate; font-size: var(--text-sm); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The point: a square turned on its corner, rounded at the tip, behind the count (its side the tag's 22px over √2). */
 .ap-roomhead-tag::before { content: ''; position: absolute; z-index: -1; inset-inline-start: -7.78px; top: 3.22px; width: 15.56px; height: 15.56px; border-bottom-left-radius: 3px; background: inherit; transform: rotate(45deg); }
 /* Mirrored, the tag points the other way: the turned square's tip is its top right corner. */
@@ -704,7 +932,7 @@ a.ap-embed-card:hover { background: var(--hover); }
    room's row. */
 .ap-foldhead { display: flex; align-items: center; }
 .ap-foldhead-title { display: flex; margin: 0; font: inherit; }
-.ap-foldhead-count { margin-inline-start: 2px; font-weight: 400; }
+.ap-foldhead-count { margin-inline-start: 2px; font-weight: 400; white-space: nowrap; }
 .ap-foldhead-ends { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 .ap-foldpill, .ap-roomstart { --foldpill-w: calc(14px + var(--space-2) * 2 + 2px); }
 .ap-foldpill { display: inline-grid; place-items: center; box-sizing: border-box; width: var(--foldpill-w); height: 18px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-full); background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease; }
@@ -748,6 +976,12 @@ a.ap-embed-card:hover { background: var(--hover); }
 /* Its rows are edge rows (below) on its start side; a button doesn't stretch, so a room's is widened by hand. */
 .ap-shell-sidebody .ap-room { width: calc(100% + var(--edge)); }
 .ap-shell-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+/* Where the skip link puts the focus: the landmark, which the next Tab goes on from. Nothing to ring; it's the whole pane. */
+.ap-shell-main:focus { outline: none; }
+/* The skip link: out of the grid (absolute), hidden as .ap-sr is until the keyboard is on it, then a button in the corner. */
+.ap-skip { position: absolute; z-index: var(--z-banner); top: var(--space-2); inset-inline-start: var(--space-2); padding: var(--space-1_5) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--bg-100); color: var(--ink); font: inherit; font-size: var(--text-ui); line-height: var(--leading-ui); font-weight: 600; cursor: pointer; box-shadow: var(--shadow-popover); }
+.ap-skip:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.ap-skip:not(:focus) { width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 /*
  * Filling the window (ap-shell-viewport). While an on-screen keyboard is up (the page sets data-keyboard, --app-height and
  * --app-top on the root), the part of it above the keyboard: its header stays at the top and the composer sits on the
@@ -770,7 +1004,7 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
  * at the start of its header, before Members, then at the end of the room's. The headers keep clear of it.
  */
 .ap-shell-side-toggle .ap-shell-sidehead { padding-inline-end: var(--toggle-clear); }
-.ap-shell-side-toggle.ap-shell-side-shut .ap-roomhead { padding-inline-start: var(--toggle-clear); }
+.ap-shell-side-toggle.ap-shell-side-shut .ap-roomhead { padding-inline-start: var(--toggle-clear); --ap-roomhead-start: var(--toggle-clear); }
 .ap-shell-members-toggle .ap-memberlist-head { padding-inline-start: var(--toggle-clear); }
 .ap-shell-members-toggle:not(.ap-shell-members-open) .ap-roomhead { padding-inline-end: var(--toggle-clear); }
 .ap-shell-slides .ap-roomhead { transition: padding var(--duration-slide) var(--ease-slide); }
@@ -831,11 +1065,42 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 	.ap-shell:not(.ap-shell-side-shut) .ap-shell-nudge-inline { display: none; }
 }
 /* In the main pane: a StatusBanner under the header, and who is typing, in a row kept while nobody is so nothing moves. */
-.ap-shell-banner { padding: var(--space-2) var(--space-4) 0; }
+.ap-shell-banner { display: flex; justify-content: center; padding: var(--space-2) var(--space-4) 0; }
+/*
+ * Offline, or a reconnect that needs you: a pill as wide as its words, centred on the header's bottom edge, over the
+ * header and what's under it (the description), so it takes no room of its own and reads as a quiet status rather
+ * than a warning across the pane. Over the header (--z-head), under the menus it opens. A phone's header has no room
+ * beside its title: there it's a row of its own above the header, the pane's first.
+ */
+.ap-connection-pill { position: absolute; inset-inline: 0; top: var(--header-h); z-index: calc(var(--z-head) + 1); height: 0; display: flex; justify-content: center; align-items: center; pointer-events: none; }
+.ap-connection-pill .ap-status { pointer-events: auto; box-shadow: var(--shadow-float); }
+@container (max-width: 560px) {
+	.ap-connection-pill { position: static; order: -1; height: auto; }
+	.ap-connection-pill .ap-status { flex: 1; justify-content: center; padding-block: var(--space-1); border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
+	/* Room for its buttons, which a row's own padding is too slim to take. */
+	.ap-connection-pill .ap-status-action { padding-block: var(--space-1_5); }
+}
+.ap-connection-pill .ap-status { min-width: 0; }
+.ap-connection-pill .ap-status-text { flex: none; min-width: 0; }
+/* As a strip across a narrow pane: its dot or icon at the start, its words in the middle, its buttons at the end. */
+@container (max-width: 560px) {
+	.ap-connection-pill .ap-status-text { flex: 1; text-align: center; }
+	/* Two buttons at the end against one mark at the start: the words take one button's room at the start too, so they sit in the strip's middle. */
+	.ap-connection-pill .ap-status-text:has(+ .ap-iconbtn + .ap-iconbtn) { padding-inline-start: calc(var(--control-md) + var(--space-1)); }
+}
 /* An ask that holds back Send, such as to add who a message mentions: above the composer at any width, pointing at it. */
-.ap-shell-ask:not(:empty) { padding: var(--space-2) var(--space-4) 0; }
+.ap-shell-ask:not(:empty) { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-4) 0; }
+.ap-mention-outside { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: var(--space-1_5) var(--space-2); padding-block: var(--space-1_5); padding-inline: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-200); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
+.ap-mention-outside-icon { display: grid; place-items: center; height: var(--leading-sm); color: var(--accent); }
+.ap-mention-outside-busy { grid-row: 2; grid-column: 2; justify-self: end; align-self: center; color: var(--ink-muted); }
+.ap-mention-outside-names { font-weight: 600; color: var(--ink); }
+/* Its own row, the box under the icon and its label under the text: the label spans both columns and takes them as its own. */
+.ap-pref-check.ap-mention-outside-add { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-columns: subgrid; align-items: center; margin: 0; color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); }
 /* Waits the server asked for (RateLimitNotice) on what the composer sends, just above it. */
 .ap-shell-waits { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-4) 0; }
+.ap-emojikey { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5em; margin-right: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--bg-100); }
+.ap-emojikey img { height: 1.1em; }
+.ap-emojikey-removed { text-decoration: line-through; opacity: var(--opacity-dim); }
 .ap-typing.ap-shell-typing { min-height: 20px; padding-top: var(--space-1); }
 /* Wide screens give the member list a column of its own, there while it's shut too, at 0, so it can slide. */
 @media (min-width: 960px) {
@@ -859,11 +1124,11 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 	.ap-shell { grid-template-columns: minmax(0, 1fr); }
 	.ap-shell .ap-shell-toggle-left, .ap-shell-handle, .ap-typing.ap-shell-typing { display: none; }
 	.ap-shell-side-toggle .ap-shell-sidehead { padding-inline-end: var(--space-4); }
-	.ap-shell.ap-shell-side-toggle .ap-roomhead { padding-inline-start: var(--space-4); }
+	.ap-shell.ap-shell-side-toggle .ap-roomhead { padding-inline-start: var(--space-4); --ap-roomhead-start: var(--space-4); }
 	.ap-shell .ap-shell-side { align-items: stretch; }
 	.ap-shell .ap-shell-side > * { width: auto; }
 	.ap-shell[data-pane='main'] .ap-shell-side { display: none; }
-	.ap-shell[data-pane='rooms'] .ap-shell-main, .ap-shell[data-pane='rooms'] .ap-memberlist { display: none; }
+	.ap-shell[data-pane='rooms'] .ap-shell-main, .ap-shell[data-pane='rooms'] .ap-memberlist, .ap-shell[data-pane='rooms'] .ap-skip { display: none; }
 	.ap-shell-side-shut .ap-shell-side, .ap-shell-slides.ap-shell-side-shut .ap-shell-side { opacity: 1; visibility: visible; transition: none; }
 	/*
 	 * Over a room or thread (ap-shell-peeking), the rooms list leaves a sliver of it at the inline end, in reach of a thumb:
@@ -939,6 +1204,8 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 .ap-member .ap-roles { flex: 0 1e6 auto; }
 .ap-member-name small { flex: none; margin-inline-start: 4px; color: var(--ink-muted); font-size: var(--text-xs); white-space: nowrap; }
 .ap-member-name .ap-member-handle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A remote user's hint ("5m ago") goes under the name where the row is too narrow, whole, as their server stays. */
+.ap-member-name:has(> .ap-member-hint) { flex-wrap: wrap; }
 /* The least a name truncates to: --ap-name-min, all of a shorter one, or the whole row where that's narrower. Without
    calc-size() the name can truncate further, after the badges have gone (RoleBadges still holds it at --ap-name-min). */
 @supports (min-width: calc-size(max-content, size)) {
@@ -948,10 +1215,12 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 }
 
 /* EmptyState — the main pane, or a timeline, with nothing in it: a title, a line on what to do, and a button */
-.ap-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-8); color: var(--ink-muted); text-align: center; }
+.ap-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-8); color: var(--ink-muted); text-align: center; text-wrap: balance; }
 .ap-empty-title { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: 600; color: var(--ink); }
 .ap-empty-detail { margin: 0; }
 .ap-empty .ap-btn { margin-top: var(--space-2); }
+/* The whole page, where another window of this browser has taken the server: EmptyState centered in it */
+.ap-elsewhere { display: flex; flex-direction: column; min-height: 100dvh; }
 
 /* RoomLoading — the main pane while the app comes up: a header and a timeline of placeholders where the room will be */
 .ap-roomload { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -960,21 +1229,22 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 
 /* FloatingDay — the day of the messages in view, floating at the top of the timeline while it scrolls: a zero-height sticky row, so it takes no space */
 .ap-dayfloat { position: sticky; top: var(--space-2); z-index: var(--z-float); height: 0; display: flex; align-items: flex-start; justify-content: center; pointer-events: none; }
-.ap-dayfloat-pill { padding: 3px var(--space-3); border-radius: var(--radius-full); background: var(--bg-200); border: 1px solid var(--line); box-shadow: var(--shadow-float); color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 500; white-space: nowrap; opacity: 0; transform: translateY(-4px); transition: opacity var(--duration-slow), transform var(--duration-slow); }
+.ap-dayfloat-pill { --ap-pill-h: calc(var(--leading-sm) + 8px); --ap-pill-border: 1px; --radius-pill: calc(var(--ap-pill-h) / 2); padding-inline: var(--space-3); border-radius: var(--radius-pill); background: var(--bg-200); border: 1px solid var(--line); box-shadow: var(--shadow-float); color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 500; white-space: nowrap; opacity: 0; transform: translateY(-4px); transition: opacity var(--duration-slow), transform var(--duration-slow); }
 .ap-dayfloat-shown .ap-dayfloat-pill { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .ap-dayfloat-pill { transition: none; transform: none; } }
 
 /* DropZone — over the conversation while files are dragged onto it; drag events pass through to the pane */
 .ap-dropzone { position: absolute; inset: var(--space-2); z-index: var(--z-drop); display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg-100) 85%, transparent); color: var(--ink); font-weight: 600; pointer-events: none; }
 
-/* Toast — a StatusBanner floating over the page's foot, above the composer: a change under way, or an error until it's closed (ap-toast-close) */
+/* Toast — a StatusBanner floating over the page's foot, above the composer: a change under way, or an error until its × closes it */
 .ap-toast { position: fixed; z-index: var(--z-toast); left: 50%; bottom: calc(var(--space-4) + 64px); transform: translateX(-50%); max-width: min(var(--toast-max-w), calc(100% - var(--space-8))); }
 .ap-toast .ap-status { box-shadow: var(--shadow-float); }
+.ap-divider-action { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ap-divider-action:hover { color: var(--ink); }
+.ap-toast-stack { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }
 /* At the right, apart from one in the middle: the connection's error. Across the foot on a phone. */
 .ap-toast-end { inset-inline-start: auto; inset-inline-end: var(--space-4); transform: none; }
 @media (max-width: 719px) { .ap-toast-end { inset-inline: var(--space-4); max-width: none; } }
-/* Smaller than an icon button, so a toast that can be closed is no taller than one that can't. */
-.ap-toast .ap-toast-close { width: var(--control-xs); height: var(--control-xs); margin: -2px 0; flex: none; }
 /* Scrolling past either end stays in the timeline, rather than carrying on to the page (which a phone's keyboard lets scroll). */
 .ap-timeline { --edge: var(--space-2); flex: 1; overflow: auto; overscroll-behavior: contain; padding-bottom: var(--space-2); }
 
@@ -1017,11 +1287,22 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 /* A thread read without joining: how many messages it has, once loaded. A room whose history is loading: a …. */
 .ap-room-count { flex: none; font-size: var(--text-sm); line-height: var(--leading-ui); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .ap-room-active .ap-room-count { color: var(--ink); }
+/* A row's pending counts (PendingCounts): beside its + in a room row, before its Leave in a thread row; the row's
+   button keeps their room at its end (--ap-pend-room, one or two counts). */
+.ap-pendcounts { display: inline-flex; align-items: center; }
+.ap-pendcount { display: inline-flex; align-items: center; justify-content: center; gap: 2px; inline-size: 40px; block-size: var(--control-sm); padding: 0; border: 0; border-radius: var(--radius-full); background: none; color: var(--danger); font: inherit; font-size: var(--text-sm); line-height: var(--leading-sm); font-variant-numeric: tabular-nums; cursor: pointer; }
+.ap-pendcount:hover { background: var(--hover-inset); }
+.ap-pendcount:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
+:is(.ap-roomstart, .ap-roomrow):has(.ap-pendcount) { --ap-pend-room: calc(40px + 2px); }
+.ap-roomrow > .ap-pendcounts { position: absolute; top: 50%; inset-inline-end: var(--space-1); transform: translateY(-50%); }
+.ap-roomrow:has(> .ap-pendcounts) .ap-room { padding-inline-end: calc(var(--ap-pend-room) + var(--space-2)); }
+.ap-roomrow:is(:hover, :focus-within):has(.ap-room-exit) > .ap-pendcounts { inset-inline-end: calc(var(--control-sm) + var(--space-2)); }
+.ap-roomrow:is(:hover, :focus-within):has(.ap-room-exit, > .ap-pendcounts) .ap-room { padding-inline-end: calc(var(--control-md) + var(--ap-pend-room, 0px) + var(--space-2)); }
 .ap-room-loading { flex: none; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 /* The open room's row: a + that starts a thread in it, always shown, and while its threads are folded to those with news a "…" pill before it that shows them all; the row makes room for them. */
 .ap-roomstart { position: relative; }
-.ap-roomstart .ap-room { padding-inline-end: calc(var(--control-md) + var(--space-1) + var(--space-2)); }
-.ap-roomstart:has(.ap-foldpill) .ap-room { padding-inline-end: calc(var(--control-md) + var(--foldpill-w) + var(--space-1) * 2 + var(--space-2)); }
+.ap-roomstart .ap-room { padding-inline-end: calc(var(--control-md) + var(--space-1) + var(--space-2) + var(--ap-pend-room, 0px)); }
+.ap-roomstart:has(.ap-foldpill) .ap-room { padding-inline-end: calc(var(--control-md) + var(--foldpill-w) + var(--space-1) * 2 + var(--space-2) + var(--ap-pend-room, 0px)); }
 .ap-room-ends { position: absolute; top: 50%; inset-inline-end: var(--space-1); transform: translateY(-50%); display: flex; align-items: center; gap: var(--space-1); }
 .ap-roomhead-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .ap-roomhead-crumb { font: inherit; padding: 0; border: 0; background: none; color: var(--ink-muted); cursor: pointer; }
@@ -1088,6 +1369,17 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 
 /* ProfileBar — your identity on the active backend, pinned to the bottom of the sidebar */
 .ap-profile { position: relative; flex: none; display: flex; align-items: center; gap: var(--space-1); height: calc(var(--header-h) + var(--corner-clear)); box-sizing: border-box; padding: var(--space-1) var(--space-2) calc(var(--space-1) + var(--corner-clear)); box-shadow: inset 0 1px var(--line); background: var(--bg-000); }
+/* No network: the bar's ground dims as the offline banner's does, and the offline symbol takes the avatar's place. */
+/* Offline's ground, which a reconnect shares: the connection's state on one shade. */
+.ap-profile-offline, .ap-profile-away { background: var(--bg-offline); }
+.ap-connection-pill .ap-status { --ground: var(--bg-offline); }
+/* A status colour on the offline ground is pulled toward the ink, to keep its contrast there. */
+.ap-connection-pill :is(.ap-status-warn, .ap-status-danger) { background: color-mix(in oklab, var(--ap-dot), var(--ink) 25%); }
+.ap-connection-pill .ap-status-warn { --ap-dot: var(--warn); }
+.ap-connection-pill .ap-status-danger { --ap-dot: var(--danger); }
+/* Full ink on offline's ground: muted, it would fall short of 4.5:1 there in light. */
+.ap-profile-offline .ap-profile-sub, .ap-profile-away .ap-profile-sub { color: var(--ink); }
+.ap-profile-offline-icon { display: grid; place-items: center; flex: none; background: var(--bg-200); color: var(--ink-muted); box-shadow: 0 0 0 1px var(--line); }
 .ap-profile-me { font: inherit; display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 100%; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
 .ap-profile-me:hover { background: var(--hover); }
 .ap-profile-open { background: var(--pressed); }
@@ -1150,9 +1442,11 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 .ap-profedit-signout .ap-btn { color: var(--danger); }
 
 /* Motion — short and soft; all of it off when the viewer asks */
-.ap-btn, .ap-room, .ap-thread, .ap-msg, .ap-rail-tile, .ap-actions-btn, .ap-profile-me, .ap-jumpbar-btn, .ap-composer, .ap-field { transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, border-radius var(--duration-slow) ease, color var(--duration-fast) ease; }
+.ap-btn, .ap-room, .ap-thread, .ap-msg, .ap-rail-tile, .ap-actions-btn, .ap-profile-me, .ap-composer, .ap-composer-reply, .ap-field { transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, border-radius var(--duration-slow) ease, color var(--duration-fast) ease; }
+/* The field's top corners square off as the reply's tab joins it, and round again as it goes, at once: faded, they would leave notches at the join. */
+.ap-composer { transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease; }
 @media (prefers-reduced-motion: reduce) {
-  .ap-btn, .ap-room, .ap-thread, .ap-msg, .ap-rail-tile, .ap-actions-btn, .ap-profile-me, .ap-jumpbar-btn, .ap-composer, .ap-field { transition: none; }
+  .ap-btn, .ap-room, .ap-thread, .ap-msg, .ap-rail-tile, .ap-actions-btn, .ap-profile-me, .ap-composer, .ap-composer-reply, .ap-field { transition: none; }
   .ap-typing-dots i { animation: none; opacity: var(--opacity-dim); }
   .ap-composer-recdot, .ap-composer-livedot, .ap-composer-expand { animation: none; }
   .ap-msg-pinged { animation: none; }
@@ -1209,8 +1503,10 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 /* The card is about one person: their face leads it, larger than --avatar-lg elsewhere, with room around it. */
 .ap-profcard { --profcard-pad: calc(var(--space-4) + var(--space-1)); gap: var(--space-3); padding: var(--profcard-pad); }
 .ap-profcard.ap-popover-sheet { padding-bottom: calc(var(--profcard-pad) + env(safe-area-inset-bottom) + var(--corner-clear)); }
-.ap-profcard .ap-avatar-lg { width: 80px; height: 80px; font-size: 26px; }
-.ap-profcard .ap-avatar-status-lg { --presence-d: 16px; --presence-gap: 4px; }
+/* Who they are first: a 64px avatar beside the name, @user_id and status; then, under a rule, what you can do. */
+.ap-profcard .ap-avatar-lg { width: 64px; height: 64px; font-size: 22px; }
+.ap-profcard .ap-avatar-status-lg { --presence-d: 14px; --presence-gap: 3px; }
+.ap-profcard .ap-avatar-remote.ap-avatar-status-lg { --presence-d: 19px; --presence-gap: 2px; }
 .ap-profcard-who { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .ap-profcard-names { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ap-profcard-nameline { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
@@ -1219,22 +1515,54 @@ html[data-keyboard] .ap-shell-viewport .ap-composer { margin-bottom: var(--space
 .ap-profcard-handleline { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .ap-profcard-handle { min-width: 0; color: var(--ink-muted); font-size: var(--text-ui); line-height: var(--leading-ui); overflow-wrap: anywhere; user-select: all; }
 .ap-profcard-copy { flex: none; width: var(--control-xs); height: var(--control-xs); margin: -2px 0; }
-.ap-profcard-status, .ap-profcard-seen { color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+/* Status and when they were last seen, as one line: the dot on the avatar already says which. */
+.ap-profcard-statusline { display: flex; flex-wrap: wrap; column-gap: 6px; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ap-profcard-status, .ap-profcard-seen { overflow-wrap: anywhere; }
+/* The dot goes with the time, so a wrap never leaves it at the end of the line; read by no screen reader. */
+.ap-profcard-seen::before { content: '·'; content: '·' / ''; margin-inline-end: 6px; }
 .ap-profcard-literal { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink); }
 /* With room for more than one row, every badge shows, wrapping; one wider than the card ellipsizes. */
 .ap-profcard-names .ap-roles { align-self: flex-start; height: auto; overflow: visible; margin: 2px 0 0; }
-.ap-profcard-note, .ap-profcard-warn { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); }
+.ap-profcard-note { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-profcard-note { color: var(--ap-tone, var(--ink-muted)); }
 .ap-profcard-bio { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
 .ap-profcard-bio a { color: var(--denim); }
-.ap-profcard-warn { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--bg-300); color: var(--ink); }
-.ap-profcard-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ap-profcard-warn { margin: 0; display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ap-profcard-warn > svg { flex: none; margin-top: 0.5px; color: var(--warn); }
+/*
+ * What you can do with them: a list of the same rows under a rule across the card, each its icon and words, the
+ * icon centred on the words' first line whatever follows, and in line with the text above. Ending the card, the last
+ * row's padding is taken back from the card's, so its words sit as far from the edge as the name does from the top.
+ */
+.ap-profcard-actions { --profcard-row-y: var(--space-2); display: flex; flex-direction: column; margin: 0 calc(-1 * var(--profcard-pad)); padding: var(--space-2) calc(var(--profcard-pad) - var(--space-2)) 0; border-top: 1px solid var(--line); }
+.ap-profcard-actions:last-child { margin-bottom: calc(-1 * var(--profcard-row-y)); }
+.ap-profcard-action { font: inherit; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; width: 100%; padding: var(--profcard-row-y) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); font-weight: 500; text-align: start; cursor: pointer; }
+.ap-profcard-action:hover:not(:disabled) { background: var(--hover); }
+.ap-profcard-action-icon { display: grid; place-items: center; height: var(--leading-ui); color: var(--ink-muted); }
+.ap-profcard-action-text { min-width: 0; overflow-wrap: anywhere; }
+.ap-profcard-action-sub { grid-column: 2; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; overflow-wrap: anywhere; }
 
 /* ReactorsPopover — who reacted with an emoji; the list scrolls past 320px, so a crowd doesn't run off the screen */
 .ap-reactors { gap: var(--space-2); padding: var(--space-3); }
+.ap-pendmenu { gap: var(--space-3); padding: var(--space-3); }
+.ap-pendmenu.ap-popover-sheet { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + var(--corner-clear)); }
+.ap-pendmenu-section { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-ui); line-height: var(--leading-ui); }
+.ap-pendmenu-section + .ap-pendmenu-section { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.ap-pendmenu-head { display: flex; align-items: center; gap: var(--space-2); }
+.ap-pendmenu-busy { display: grid; place-items: center; }
+:is(.ap-pendmenu-discard, .ap-pendmenu-busy) { width: var(--control-sm); height: var(--control-sm); margin-block: calc((var(--leading-ui) - var(--control-sm)) / 2); margin-inline-end: calc(var(--space-1) * -1); }
+.ap-pendmenu-kind { font-weight: 600; }
+.ap-pendmenu-status { margin-inline-start: auto; color: var(--ap-tone, var(--ink-muted)); font-size: var(--text-sm); font-weight: 600; }
+.ap-pendmenu-retrying .ap-pendmenu-status { --ap-tone: var(--warn-mark); }
+.ap-pendmenu-failed .ap-pendmenu-status { --ap-tone: var(--danger); }
+.ap-pendmenu-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline-start: var(--space-2); border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 60%, transparent); color: var(--ink-muted); }
+.ap-pendmenu-detail { color: var(--ink-muted); overflow-wrap: anywhere; }
+.ap-pendmenu-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.ap-pendmenu-note { color: var(--ap-tone, var(--ink-muted)); font-size: var(--text-sm); }
 .ap-reactors.ap-popover-sheet { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom) + var(--corner-clear)); }
 .ap-reactors-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); }
-.ap-reactors-emoji { font-family: var(--font-emoji); font-size: var(--text-title); line-height: var(--leading-title); }
+.ap-reactors-emoji { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-emoji); font-size: var(--text-title); line-height: var(--leading-title); }
+.ap-reactors-hint { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ap-tone, var(--ink)); overflow-wrap: anywhere; }
 .ap-reactors-list { max-height: 320px; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 .ap-reactors-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-1) 0; font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-reactors-names { display: flex; flex-direction: column; min-width: 0; }
@@ -1304,25 +1632,108 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-linkcard-text { font-size: var(--text-sm); overflow-wrap: anywhere; white-space: pre-line; }
 .ap-linkcard-message .ap-linkcard-text { -webkit-line-clamp: 3; line-clamp: 3; }
 
-/* ThreadDescription — pinned under the header of a thread view */
-/* The description icon has a column of its own, so every line of the text starts after it, not just the first. */
-.ap-description { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-2); margin: var(--space-3) var(--space-4) var(--space-1); padding: var(--space-2) var(--space-3); background: var(--denim-soft); border-radius: var(--radius-md); }
-.ap-description-icon { display: grid; place-items: center; height: var(--leading-field); color: var(--denim); }
-.ap-description-closable { padding-inline-end: 36px; }
-/* × sits beside the first line, centred on it. */
-.ap-description-close { position: absolute; z-index: var(--z-raised); top: 6px; inset-inline-end: 6px; width: var(--control-sm); height: var(--control-sm); }
-/* A preview of five and a half lines, faded where it's cut, so the half line says there's more; opened, it scrolls within the pinned box past a third of the pane. */
-.ap-description-text { max-height: calc(var(--leading-field) * 5.5); overflow: hidden; margin: 0; font-size: var(--text-field); line-height: var(--leading-field); color: var(--ink); }
-.ap-description-clipped { mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
-.ap-description-clipped, .ap-description-open { cursor: pointer; }
-.ap-description-open { max-height: 33vh; overflow-y: auto; }
-/* The keyboard's way to open and fold it: invisible, under the pointer's reach, a focus ring around the description. */
-.ap-description-toggle { position: absolute; inset: 0; padding: 0; border: 0; border-radius: inherit; background: none; pointer-events: none; }
-/* Its lists indented, but not one with tasks, whose checks line up with the text above (`.ap-task-list`). */
-.ap-description-text ul, .ap-description-text ol { margin: var(--space-1) 0 0; }
-.ap-description-text :is(ul, ol):not(.ap-task-list) { padding-inline-start: var(--space-6); }
-.ap-description-text pre { background: var(--bg-100); }
-.ap-description-text code { background: var(--bg-100); }
+/* A room's or thread's description reads in a column a line of text reads well at (46rem at most), starting where the
+   conversation's messages' text does, past their avatars (`--ap-doc-start`), so it reads as the top of the conversation;
+   its title and editor line up on that edge while it's edited. On a phone, 4% of the pane in, either side. The far side
+   (`--ap-doc-end`) in percentages of the width each sits in (the pane's, for the first lines and the sheet alike), not
+   container units: one of those, even on a property, restyles what holds it at each change of the pane's layout (perf
+   budget: type-composer, scroll-timeline). The description icon sits in the corner before it (`--ap-description-corner`). */
+.ap-shell-main {
+	--ap-doc-start: calc(2 * var(--space-2) + var(--avatar-md) + var(--space-3));
+	--ap-doc-end: max(var(--space-8), 100% - 46rem - var(--ap-doc-start));
+	--ap-description-corner: calc(var(--space-3) + var(--control-sm) + var(--space-2));
+}
+@container (max-width: 560px) {
+	:is(.ap-description, .ap-descsheet) { --ap-doc-start: min(var(--space-8), 4%); --ap-doc-end: min(var(--space-8), 4%); }
+}
+/* fades.ts: a box's edges fade where its content is cut off, so the cut says there's more. */
+.ap-fade-below { mask-image: linear-gradient(to bottom, #000 calc(100% - var(--ap-fade, 48px)), transparent); }
+.ap-fade-above { mask-image: linear-gradient(to top, #000 calc(100% - var(--ap-fade, 48px)), transparent); }
+.ap-fade-above.ap-fade-below { mask-image: linear-gradient(to bottom, transparent, #000 var(--ap-fade, 48px), #000 calc(100% - var(--ap-fade, 48px)), transparent); }
+
+/* ThreadDescription — a room's or thread's description, its first lines under the header as the conversation opens: the
+   DescriptionSheet folded, on its raised ground, rounded at its foot and lifted off the conversation; the description icon
+   in its top left corner as × is in its top right. Set as the sheet sets it, in the same column, but clear of both
+   corners where the column comes nearer the edges (a phone), the far one wider when it holds the pencil too. Cut off,
+   the whole of it opens the rest, so it lifts a shade under the pointer. */
+.ap-description {
+	--ap-description-ground: var(--bg-200); --ap-description-bar: 48px; --ap-description-lines: 4;
+	--ap-description-foot: calc(var(--control-md) + var(--space-2)); --ap-description-pad-end: var(--space-3);
+	--ap-description-corner-end: var(--ap-description-corner, 44px);
+	--ap-description-inline: max(var(--ap-doc-start, var(--space-4)), var(--ap-description-corner, 44px)) max(var(--ap-doc-end, var(--space-4)), var(--ap-description-corner-end));
+	position: relative; flex: none; padding-block: var(--space-4) var(--ap-description-pad-end); padding-inline: var(--ap-description-inline);
+	background: var(--ap-description-ground); border-radius: 0 0 var(--radius-lg) var(--radius-lg); box-shadow: var(--shadow-popover);
+}
+.ap-description-opens { cursor: pointer; }
+/* Lifted under the pointer: its background, and the ground its foot's bar fades into, set where each is drawn. The
+   ground changed on the panel instead would restyle everything in it, as every element inherits it. */
+.ap-description-opens:hover { background: var(--bg-300); }
+.ap-description-opens:hover .ap-description-foot { --ap-description-ground: var(--bg-300); }
+/* The icon and × (and the pencil before ×), each in a box of a small control's size, as far in from their corners and
+   level with the first line. */
+:is(.ap-description-icon, .ap-description-close, .ap-description-edit) { position: absolute; top: calc(var(--space-4) + (var(--leading-body) - var(--control-sm)) / 2); width: var(--control-sm); height: var(--control-sm); }
+.ap-description-icon { inset-inline-start: var(--space-3); display: grid; place-items: center; color: var(--ink-muted); }
+.ap-description-close { z-index: var(--z-raised); inset-inline-end: var(--space-3); }
+.ap-description-edit { z-index: var(--z-raised); inset-inline-end: calc(var(--space-3) + var(--control-sm) + var(--space-1)); }
+.ap-description-edit { --ap-icon-size: 14px; }
+.ap-description-edits { --ap-description-corner-end: calc(var(--ap-description-corner, 44px) + var(--control-sm) + var(--space-1)); }
+/* Its text shows to its lines (four, six on a phone, which is narrower) and a bar's height more. Cut off, its foot,
+   holding Read all, lies over that bar, fading from clear to the panel's ground, solid where Read all sits: the next
+   line shows faintly through it, so the cut reads as more to come. Not cut off, there is no foot. Either way the panel is as tall as its text: Read all
+   coming changes no size, so neither what's cut nor the conversation under it, which its measure would otherwise move
+   within the same frame (a ResizeObserver loop). Unsaved draft, which no measure brings, has a row kept for it at the
+   panel's foot (`--ap-description-foot`), where it lies with Read all, the text running on into that row when cut. */
+.ap-description-text { max-height: calc(var(--leading-body) * var(--ap-description-lines) + var(--ap-description-bar)); overflow: hidden; }
+.ap-description-footed { --ap-description-pad-end: var(--ap-description-foot); }
+.ap-description-foot { position: absolute; inset-inline: 0; bottom: 0; box-sizing: border-box; height: var(--ap-description-pad-end); padding-bottom: var(--space-1); display: flex; justify-content: center; align-items: flex-end; gap: var(--space-2); border-radius: inherit; pointer-events: none; }
+.ap-description-foot > * { pointer-events: auto; }
+.ap-description-clipped .ap-description-text { mask-image: none; }
+.ap-description-clipped .ap-description-foot { height: calc(var(--ap-description-bar) + var(--ap-description-pad-end)); background: linear-gradient(to bottom, transparent, var(--ap-description-ground) calc(100% - var(--control-md) - var(--space-1))); }
+.ap-description-more { gap: var(--space-1); color: var(--ink-muted); }
+.ap-description-opens:hover .ap-description-more { color: var(--ink); }
+@container (max-width: 560px) { .ap-description { --ap-description-lines: 6; } }
+/* An edit kept as a draft, here and in the header: an accent dot before what says so. */
+:is(.ap-description-draft, .ap-roomhead-draft)::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--accent); }
+
+/* DescriptionSheet — the whole description, over the conversation from under its header, on the raised ground its first
+   lines are folded on (ThreadDescription): as tall as it reads, to 80% of the pane, scrolling within past that, the room
+   dimmed below it, where a click shuts it. Edited, it takes all 80%, the editor filling it; on a phone, the whole pane
+   under the header, the keyboard taking the rest. */
+.ap-descsheet-scrim { position: absolute; inset: var(--header-h) 0 0; z-index: var(--z-overlay); background: var(--scrim); }
+.ap-descsheet { position: absolute; top: var(--header-h); inset-inline: 0; z-index: var(--z-overlay); display: flex; flex-direction: column; max-height: calc((100% - var(--header-h)) * 0.8); background: var(--bg-200); border-radius: 0 0 var(--radius-lg) var(--radius-lg); box-shadow: var(--shadow-popover); }
+.ap-descsheet-editing { height: calc((100% - var(--header-h)) * 0.8); }
+.ap-descsheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: var(--space-6) var(--space-8); padding-inline: var(--ap-descsheet-inline); }
+/* Read, the column is clear of the description icon in the corner before it, as the first lines' is; edited, the editor is. */
+.ap-descsheet { --ap-descsheet-inline: max(var(--ap-doc-start), var(--ap-description-corner)) var(--ap-doc-end); --ap-descsheet-top: var(--space-6); }
+.ap-descsheet-editing { --ap-descsheet-inline: var(--ap-doc-start) var(--ap-doc-end); --ap-descsheet-top: var(--space-4); }
+/* The description icon, in the sheet's corner as in its first lines', level with its first line. */
+.ap-descsheet-icon { position: absolute; inset-inline-start: var(--space-3); top: calc(var(--ap-descsheet-top) + (var(--leading-body) - var(--control-sm)) / 2); width: var(--control-sm); height: var(--control-sm); display: grid; place-items: center; color: var(--ink-muted); }
+.ap-descsheet-body:focus { outline: none; }
+/* Opened by the keyboard, the description wears the focus ring; opened by the pointer, it doesn't (`data-pointer`). */
+.ap-descsheet-body:not([data-pointer]):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
+/* Read, Show less at its foot folds it back into its first lines under the header, where their Read all opened it. */
+.ap-descsheet-foot { flex: none; display: flex; justify-content: center; padding-bottom: var(--space-1); }
+.ap-descsheet-folds .ap-descsheet-body { padding-bottom: var(--space-2); }
+.ap-descsheet-editing .ap-descsheet-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding-block: var(--space-4) var(--space-6); }
+/* The editor (a MarkdownEditor) fills the sheet, its field scrolling within: the column's box, its text a field's inset in. */
+.ap-descsheet-editing .ap-mdedit { flex: 1; min-height: 0; }
+.ap-descsheet-editing .ap-mdedit-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ap-descsheet-editing :is(.ap-mdedit-field, .ap-mdedit-rendered) { flex: 1; max-height: none; }
+.ap-descsheet-editing .ap-mdedit-previewing .ap-mdedit-rendered { overflow-y: auto; }
+@container (max-width: 560px) {
+	/* Read, it is as tall as it reads here too, the room dimmed below it, where a tap shuts it; edited, it is the pane,
+	   the keyboard taking the rest. */
+	.ap-descsheet-editing { bottom: 0; height: auto; max-height: none; border-radius: 0; box-shadow: none; }
+	.ap-descsheet { --ap-descsheet-top: var(--space-4); }
+	.ap-descsheet-body { padding-block: var(--space-4) var(--space-6); }
+	.ap-descsheet-editing .ap-descsheet-body { padding: 0; }
+	.ap-descsheet-editing .ap-mdedit { border: 0; border-radius: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+	.ap-descsheet { animation: ap-descsheet-in var(--duration-medium) var(--ease-slide, ease-out); }
+	.ap-descsheet-scrim { animation: ap-viewer-in var(--duration-medium) ease-out; }
+}
+@keyframes ap-descsheet-in { from { opacity: 0; transform: translateY(-8px); } }
 
 /* Code diffs in Markdown — the highlighter marks lines; we color them */
 .ap-msg-text pre .ap-diff-add { display: block; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
@@ -1335,11 +1746,22 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-profedit-row { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
 /* The ways in on offer, as a row of buttons; adding an email or external sign-in, a field and its button. */
 .ap-profedit-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.ap-profedit-add { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
+/* Ways to add, each by a name the server may give (§3.2): up to 64 characters, so a long one wraps within its button. */
+.ap-profedit-ways .ap-btn { white-space: normal; height: auto; min-height: var(--control-md); padding-block: var(--space-0_5); max-width: 100%; text-align: start; overflow-wrap: break-word; }
+.ap-profedit-ways .ap-btn svg { flex: none; }
+.ap-profedit-add { display: flex; align-items: center; gap: var(--space-2); }
+/*
+ * As a setting row's: the title and its hint close together (the group's --space-1), and the controls a step
+ * further off (--space-3), from the hint and from each other, as a row of buttons and the email field it opens.
+ * A message about a control (its error, "a code is on its way") stays close under it.
+ */
+.ap-profedit-signin > :not(.ap-fieldlabel) + :is(.ap-profedit-buttons, .ap-profedit-add) { margin-top: var(--space-2); }
 .ap-profedit-add .ap-field { flex: 1; min-width: 0; height: var(--control-md); font-size: var(--text-ui); }
 .ap-profedit-signin .ap-typing-dots { vertical-align: middle; margin-inline-end: var(--space-1); }
 .ap-field-multi { height: auto; padding: var(--space-1) var(--space-2); resize: vertical; font: inherit; font-size: var(--text-field); line-height: var(--leading-field); font-weight: 400; }
 .ap-fieldlabel-row { display: flex; justify-content: space-between; }
+/* RoomForm: a thread's field put away again, at the end of its heading without making it taller */
+.ap-roomform-remove { width: auto; height: auto; margin: -2px; padding: 2px; }
 /*
  * MarkdownEditor: a Markdown field in a form, in a box like a field's, its formatting buttons and Write and Preview along
  * its top (ap-mdhead, as the full panel's). The field is at least --ap-mdedit-rows lines and grows with its text to half the window; Preview takes its
@@ -1360,13 +1782,19 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-fieldlabel-hint { font-weight: 400; color: var(--ap-tone, var(--ink-muted)); }
 /* RoomForm: what starting a thread will do, under its fields */
 .ap-roomform-note { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ap-tone, var(--ink-muted)); }
+/* RoomForm's footer: Add first message and Add description at its start, then Cancel and the action, together on a line of their own when it's narrow */
+.ap-roomform-adds { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-right: auto; margin-left: calc(-1 * var(--space-2)); }
+.ap-roomform-addbtn { padding: 0 var(--space-2); font-weight: 400; }
+.ap-roomform-addbtn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.ap-roomform .ap-dialog-foot { flex-wrap: wrap; }
+.ap-roomform-actions { display: flex; gap: var(--space-2); margin-left: auto; }
 
 /* ConnectScreen — first run, or a new backend from the rail's + */
 .ap-connect { min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-8) var(--space-4); background: var(--bg-000); }
 /* As the app's whole page: the viewport's height. */
 .ap-connect-page { height: 100dvh; }
 .ap-connect-card { display: flex; flex-direction: column; gap: var(--space-3); width: min(100%, 400px); box-sizing: border-box; padding: var(--space-6); background: var(--bg-100); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.ap-connect-title { margin: 0; font-size: 28px; line-height: var(--leading-display); font-weight: 600; letter-spacing: -.02em; }
+.ap-connect-title { margin: 0; font-size: 28px; line-height: var(--leading-display); font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 .ap-connect-tag { margin: calc(-1 * var(--space-1_5)) 0 var(--space-1); font-size: var(--text-field); line-height: var(--leading-field); color: var(--ink-muted); }
 .ap-field-mono { font-family: var(--font-mono); font-size: var(--text-ui); }
 /* The server's welcome (§3.2): its Markdown, rendered and sanitized like a message, above the sign-in fields. */
@@ -1375,13 +1803,40 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-welcome p + p, .ap-welcome ul, .ap-welcome ol { margin-top: var(--space-1); }
 .ap-welcome ul, .ap-welcome ol { margin-bottom: 0; }
 .ap-welcome :is(ul, ol):not(.ap-task-list) { padding-inline-start: var(--space-6); }
+/* Folded for someone who has signed in here before: its first two lines, fading out, and More. */
+.ap-welcome-folded { display: flex; align-items: flex-end; gap: var(--space-2); }
+.ap-welcome-folded .ap-welcome-body { flex: 1; min-width: 0; max-height: calc(2 * var(--leading-ui)); overflow: hidden; }
+.ap-welcome-clipped .ap-welcome-body { mask-image: linear-gradient(to bottom, #000 50%, transparent); }
+.ap-welcome-more { flex: none; font-size: var(--text-ui); }
+/* Where More leaves focus: the welcome itself, which needs no ring of its own. */
+.ap-welcome-body:focus { outline: none; }
 .ap-connect-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-1); }
 .ap-connect-actions .ap-btn { border-radius: var(--radius-sm); }
 .ap-connect-other { align-self: flex-start; font-size: var(--text-ui); }
 .ap-seg { display: flex; gap: var(--space-0_5); padding: var(--space-0_5); margin-top: var(--space-0_5); background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .ap-seg-item { font: inherit; flex: 1; height: var(--control-md); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: var(--text-ui); font-weight: 600; cursor: pointer; }
 .ap-seg-item:hover:not(:disabled) { color: var(--ink); }
+/* Sign-in choices, by names a server may give (§3.2, up to 64 characters): on one line while they all fit there whole, else one to a row
+   (`ap-seg-stacked`, which `segFit` sets from their measured widths), where a long one wraps. Both keep a choice's font and inline padding, which it measures. */
+.ap-seg-names { padding: var(--space-1); }
+.ap-seg-names .ap-seg-item { flex: 1 1 auto; padding-inline: var(--space-2); white-space: nowrap; }
+.ap-seg-stacked { flex-direction: column; row-gap: var(--space-1); }
+.ap-seg-stacked .ap-seg-item { position: relative; height: auto; min-height: var(--control-lg); padding-block: var(--space-1_5); text-align: start; white-space: normal; overflow-wrap: anywhere; }
+/* Stacked, a hairline between rows, in the gap's middle and clear of the corners; none beside the chosen row, which has its ring. */
+.ap-seg-stacked .ap-seg-item + .ap-seg-item::before { content: ""; position: absolute; inset-inline: var(--space-2); top: calc(var(--space-1) / -2 - 0.5px); height: 1px; background: var(--line); pointer-events: none; }
+.ap-seg-stacked :is(.ap-seg-on, .ap-seg-on + .ap-seg-item, .ap-seg-item:hover:not(:disabled), .ap-seg-item:hover:not(:disabled) + .ap-seg-item)::before { content: none; }
+/* Stacked, a row under the pointer takes a faint fill, as a list's does. */
+.ap-seg-stacked .ap-seg-item:hover:not(:disabled, .ap-seg-on) { background: var(--bg-300); }
+/* A mark before a choice's name, such as the external-link icon (an .ap-icon) before a server's Bluesky, which signs in on
+   another page: in --ink-muted, quieter than the name, and out of its accessible name. It sits in the name's padding, beside
+   its first line, so a name that wraps where the choices stack wraps under itself, clear of it; segFit counts that padding. */
+.ap-seg-marked { --ap-icon-size: 14px; position: relative; display: inline-block; padding-inline-start: calc(var(--ap-icon-size) + var(--space-1_5)); }
+.ap-seg-kind { position: absolute; inset-inline-start: 0; top: calc((1lh - var(--ap-icon-size)) / 2); color: var(--ink-muted); }
 .ap-seg-on, .ap-seg-on:hover { background: var(--chosen); color: var(--ink); box-shadow: var(--shadow-chosen); }
+/* The sign-in schemes: the chosen one in the accent, as the passkey choice under it, so it reads at a glance. */
+.ap-seg-names .ap-seg-on, .ap-seg-names .ap-seg-on:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+/* The keyboard's ring on the chosen one sits inside its accent ring, so both show. */
+.ap-seg-names .ap-seg-on:focus-visible { outline-offset: var(--focus-offset-ringed); }
 /* Choice — two paths of equal weight, each a title and a line saying what it does (Sign in · Create account) */
 .ap-choice { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .ap-choice-item { font: inherit; display: flex; flex-direction: column; gap: var(--space-0_5); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-200); color: var(--ink-muted); text-align: start; cursor: pointer; transition: background-color var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast); }
@@ -1389,6 +1844,13 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-choice-title { font-size: var(--text-ui); line-height: var(--leading-ui); font-weight: 600; }
 .ap-choice-text { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-choice-on, .ap-choice-on:hover:not(:disabled) { background: var(--chosen); border-color: var(--line-strong); color: var(--ink); box-shadow: var(--shadow-chosen); }
+/* The sign-in choice is a radio group: a radio mark by each title, and the chosen one in the accent, so which is on reads at a glance with two. */
+.ap-choice > .ap-choice-item { background: transparent; }
+.ap-choice .ap-choice-title { display: flex; align-items: center; gap: var(--space-2); }
+.ap-choice .ap-choice-title::before { content: ''; flex: none; box-sizing: border-box; width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-full); }
+.ap-choice .ap-choice-text { padding-inline-start: calc(14px + var(--space-2)); }
+.ap-choice > .ap-choice-on, .ap-choice > .ap-choice-on:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ap-choice > .ap-choice-on .ap-choice-title::before { border: 4px solid var(--accent); background: var(--bg-100); }
 /* A dot in the top end corner (the right, or the left under dir="rtl"), just inside the border, to draw the eye to a choice (SignInForm `passkeyNudge`). */
 .ap-choice-nudge { position: relative; }
 .ap-choice-nudge::after { content: ''; position: absolute; top: 3px; inset-inline-end: 3px; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--danger); }
@@ -1407,7 +1869,7 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-checklist-note { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 
 /* Callout — something to know or do before a setting works (Add to Home Screen), with an optional action */
-.ap-callout { display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--line); border-inline-start: 3px solid var(--denim); border-radius: var(--radius-md); background: var(--denim-soft); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
+.ap-callout { display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid color-mix(in srgb, var(--denim) 35%, transparent); border-radius: var(--radius-md); background: var(--denim-soft); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-callout-title { margin: 0; font-weight: 600; }
 .ap-callout-body { color: var(--ink); }
 .ap-callout-body :is(p, ol, ul) { margin: 0; }
@@ -1420,6 +1882,14 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-connect-recent-starred svg { fill: currentColor; }
 .ap-connect-recent-item { font: inherit; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
 .ap-connect-recent-item:hover { background: var(--hover); }
+/* A recent server that opens in a new tab (Connect to another server…): the new-tab icon at the row's end. */
+.ap-connect-recent-newtab { display: inline-flex; margin-inline-start: auto; color: var(--ink-muted); --ap-icon-size: 14px; }
+.ap-connect-recent-more { align-self: flex-start; margin-inline-start: var(--space-2); font-size: var(--text-ui); }
+/* With a pointer, a row's star and × show while it is hovered or focused (and a star once set). */
+@media (hover: hover) {
+	.ap-connect-recent-row > .ap-iconbtn:not(.ap-connect-recent-starred) { opacity: 0; }
+	.ap-connect-recent-row:is(:hover, :focus-within) > .ap-iconbtn:not(:disabled) { opacity: 1; }
+}
 .ap-connect-tile { width: var(--control-lg); height: var(--control-lg); font-size: var(--text-sm); border-radius: var(--radius-md); background: var(--bg-200); flex: none; }
 /* The server in the field: its name and avatar, which any server can copy, always above its address, which it can't. */
 .ap-connect-server { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
@@ -1441,6 +1911,10 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-dialog-md { --dialog-w: 600px; }
 .ap-dialog-lg { --dialog-w: 760px; height: min(560px, calc(100dvh - 32px)); }
 .ap-dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
+/* A modal keeps scroll gestures to itself: one that runs past its top or bottom doesn't pull the page under it to
+   refresh (Android) or bounce it (iOS). The body that scrolls holds them too, where a browser honors only that. */
+dialog:modal { overscroll-behavior: contain; }
+.ap-dialog-body { overscroll-behavior: contain; }
 /* The frame sizes to its content, up to the dialog's max-height; only lg, with a set height, fills it. A percentage height (or 0% flex-basis) against a dialog sized by its content collapses to nothing in Safari. */
 .ap-dialog-frame { display: flex; flex-direction: column; max-height: inherit; margin: 0; }
 .ap-dialog-lg .ap-dialog-frame { height: 100%; }
@@ -1451,7 +1925,7 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 /* That control as a word of the title: its size and weight, in the link's blue on its soft ground (as a mention chip), deeper under the pointer. */
 .ap-dialog-titlebtn { margin: 0; padding: 0 var(--space-1_5); border: 0; border-radius: var(--radius-sm); background: var(--denim-soft); color: var(--denim); font: inherit; font-size: var(--text-title); line-height: var(--leading-title); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .ap-dialog-titlebtn:hover { background: color-mix(in srgb, var(--denim) 22%, var(--denim-soft)); }
-.ap-dialog-title { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: 600; overflow-wrap: anywhere; }
+.ap-dialog-title { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: 600; overflow-wrap: anywhere; text-wrap: balance; }
 .ap-dialog-sub { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); }
 .ap-dialog-close { flex: none; }
 .ap-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); }
@@ -1490,13 +1964,22 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-viewer-title { margin: 0; font-size: var(--text-field); line-height: var(--leading-field); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-viewer-detail { margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--viewer-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-viewer-count { flex: none; padding: 0 var(--space-2); font-size: var(--text-ui); color: var(--viewer-ink-muted); font-variant-numeric: tabular-nums; }
-.ap-viewer-btn { flex: none; display: inline-grid; place-items: center; width: var(--control-xl); height: var(--control-xl); padding: 0; border: 0; border-radius: var(--radius-full); background: var(--viewer-control); color: var(--viewer-ink); cursor: pointer; text-decoration: none; transition: background-color var(--duration-fast) ease, opacity var(--duration-fast) ease; }
-.ap-viewer-btn:hover:not(:disabled) { background: var(--viewer-control-hover); }
+.ap-viewer-btn { --ap-icon-size: 18px; flex: none; display: inline-grid; place-items: center; width: var(--control-xl); height: var(--control-xl); padding: 0; border: 0; border-radius: var(--radius-full); background: var(--viewer-control); color: var(--viewer-ink); cursor: pointer; text-decoration: none; transition: background-color var(--duration-fast) ease, opacity var(--duration-fast) ease; }
+.ap-viewer-btn:hover:not(:disabled, [aria-pressed='true']) { background: var(--viewer-control-hover); }
+/* A toggle that is on (Wrap lines): the ink's own colour, the ground's on it. */
+.ap-viewer-btn[aria-pressed='true'] { background: var(--viewer-ink); color: var(--viewer-ground); }
 /* On the viewer's dark ground, whatever the theme, the ring is in its ink. */
 .ap-viewer-btn:focus-visible { outline-color: var(--viewer-ink); }
-.ap-viewer-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 calc(var(--space-4) + var(--touch-target) + var(--space-3)) calc(var(--space-6) + env(safe-area-inset-bottom, 0px)); }
-.ap-viewer-media { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-sm); }
-.ap-viewer-nav { position: absolute; top: 50%; width: var(--touch-target); height: var(--touch-target); transform: translateY(-50%); }
+.ap-viewer-stage { position: relative; flex: 1; touch-action: none; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 calc(var(--space-4) + var(--touch-target) + var(--space-3)) calc(var(--space-6) + env(safe-area-inset-bottom, 0px)); }
+.ap-viewer-media { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-sm); -webkit-user-select: none; user-select: none; }
+/* The stage takes every touch on it (`touch-action`: MediaViewer pinches and drags the image itself, rather than the
+   browser the page). Zoomed, the image is clipped to it, the mouse grabs it, and a long press drags it rather than
+   offering to save it (as it does unzoomed); a double tap's or a key's zoom eases. */
+.ap-viewer-zoomed { overflow: hidden; }
+.ap-viewer-zoomed .ap-viewer-media { cursor: grab; border-radius: 0; -webkit-touch-callout: none; }
+.ap-viewer-zoomed .ap-viewer-media:active { cursor: grabbing; }
+.ap-viewer-media-ease { transition: transform var(--duration-medium) ease; }
+.ap-viewer-nav { --ap-icon-size: 20px; position: absolute; top: 50%; width: var(--touch-target); height: var(--touch-target); transform: translateY(-50%); }
 .ap-viewer-prev { left: var(--space-4); }
 .ap-viewer-next { right: var(--space-4); }
 @media (max-width: 560px) {
@@ -1515,7 +1998,9 @@ a.ap-linkcard:hover :is(.ap-linkcard-known, .ap-linkcard-name) { color: var(--de
 .ap-termviewer .ap-viewer-bar { gap: var(--space-3); }
 .ap-termviewer .ap-embed-livebadge, .ap-termviewer .ap-viewer-detail { flex: none; font-size: var(--text-sm); line-height: var(--leading-sm); }
 .ap-termviewer .ap-embed-livebadge { color: var(--viewer-ink); }
-.ap-termviewer-stage { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-3) max(var(--space-4), env(safe-area-inset-right, 0px)) calc(var(--space-4) + env(safe-area-inset-bottom, 0px)) max(var(--space-4), env(safe-area-inset-left, 0px)); }
+/* A viewer's stage that scrolls (a terminal's screen, a document): inside the viewer, never the page. */
+.ap-termviewer-stage, .ap-docviewer-stage { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)) max(var(--space-4), env(safe-area-inset-right, 0px)); }
+.ap-termviewer-stage { padding-block: var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom, 0px)); }
 .ap-termviewer-screen { width: max-content; margin: 0 auto; overflow: hidden; background: var(--bg-rail); box-shadow: 0 0 0 var(--space-2) var(--bg-rail); color: var(--ink); }
 .ap-termviewer-screen .xterm-viewport { overflow: hidden; }
 .ap-termviewer-screen .xterm-scrollable-element > .scrollbar.vertical { width: var(--space-1_5) !important; }
@@ -1528,17 +2013,63 @@ pre.ap-termviewer-text { width: 80ch; font-family: var(--font-mono); font-size: 
 	.ap-termviewer-stage { padding-top: var(--space-2); padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px) + var(--corner-clear)); }
 }
 
+/* DocViewer — a document full screen, on the MediaViewer's ground: the document as a page, in a column a line of text
+   reads well at, on the app's own ground and ink, scrolling inside the stage. Its text is a message's (`.ap-msg-text`),
+   larger, with room around headings, rules and pictures as a page has. On a phone the page takes the whole width. */
+/* Wider than a phone, the page is drawn at 125%, all of it alike (its text, code, tables and pictures, and the column,
+   so a line holds as many words): a document read full screen, where there is room. */
+@media (min-width: 561px) { .ap-docviewer-page { zoom: 1.25; } }
+.ap-docviewer-stage { padding-block: 0 calc(var(--space-6) + env(safe-area-inset-bottom, 0px)); }
+/* The document has focus once it opens (to scroll it by keys): from the keyboard, a ring just inside the stage. */
+.ap-docviewer-stage:focus { outline: none; }
+.ap-docviewer-stage:focus-visible { outline: var(--focus-ring); outline-color: var(--viewer-ink); outline-offset: var(--focus-offset-inset); }
+.ap-docviewer-page { box-sizing: border-box; max-width: 52rem; margin: 0 auto; padding: var(--space-6) var(--space-8); border-radius: var(--radius-md); background: var(--bg-100); }
+/* A document's text (`.ap-doc` around a message's, `.ap-msg-text`): an uploaded Markdown file's page, and a room's or
+   thread's description, read in its sheet or its first lines under the header. Room around headings, rules and lists as a
+   page has, and prose that avoids a last line of one short word. */
+.ap-doc { color: var(--ink); font-size: var(--text-body); line-height: var(--leading-body); }
+.ap-doc .ap-msg-text :is(h1, h2, h3, h4, h5, h6) { margin: 1.4em 0 0.5em; text-wrap: balance; }
+.ap-doc .ap-msg-text :is(p, li, blockquote) { text-wrap: pretty; }
+.ap-doc .ap-msg-text :is(h1, h2) { padding-bottom: 0.25em; border-bottom: 1px solid var(--line); }
+.ap-doc .ap-msg-text h1 { font-size: 1.75em; line-height: var(--leading-display); }
+.ap-doc .ap-msg-text h2 { font-size: 1.4em; line-height: var(--leading-title); }
+.ap-doc .ap-msg-text h3 { font-size: 1.15em; line-height: var(--leading-title); }
+.ap-doc .ap-msg-text :is(h4, h5, h6) { font-size: 1em; }
+.ap-doc .ap-msg-text > :first-child { margin-top: 0; }
+.ap-doc .ap-msg-text > :last-child { margin-bottom: 0; }
+.ap-doc .ap-msg-text p + p { margin-top: var(--space-3); }
+.ap-doc .ap-msg-text :is(ul, ol, pre, blockquote, .ap-table) { margin-block: var(--space-3); }
+.ap-doc .ap-msg-text hr { margin: var(--space-6) 0; border: 0; border-top: 1px solid var(--line); }
+/* A plain text file's page: as written, in monospace (a text file's columns and drawings line up), its spaces and line
+   breaks kept. A line longer than the page wraps to it with Wrap lines on; off (`.ap-docviewer-page-wide`), each line
+   keeps to one, and the page widens to the longest (never narrower than it would be), so the viewer scrolls sideways. */
+.ap-doc-plain { margin: 0; font-family: var(--font-mono); font-size: var(--text-ui); line-height: var(--leading-body); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.ap-docviewer-page-wide { width: max-content; min-width: min(100%, 52rem); max-width: none; }
+.ap-docviewer-page-wide .ap-doc-plain { white-space: pre; overflow-wrap: normal; }
+/* An image in a message's Markdown (§5.5) fits its column, in the timeline as in the document viewer; a custom emoji keeps its line's height. */
+.ap-msg-text img:not(.ap-cemoji) { max-width: 100%; height: auto; }
+.ap-docviewer-status { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; text-wrap: balance; color: var(--ap-tone, var(--viewer-ink-muted)); }
+.ap-docviewer-status p { margin: 0; }
+.ap-docviewer-download { --ap-icon-size: 18px; text-decoration: none; }
+@media (max-width: 560px) {
+	.ap-docviewer-stage { padding: 0 0 calc(env(safe-area-inset-bottom, 0px) + var(--corner-clear)); }
+	.ap-docviewer-page { max-width: none; min-height: 100%; padding: var(--space-4); border-radius: 0; }
+}
+
 /* TimelineLoading — at the foot of the timeline while it catches up: a pill, and placeholder rows when there is nothing to show yet */
 /* The space below it is its own padding, not a sticky offset: an offset would pull it up onto the message above. */
 .ap-tlstatus { position: sticky; bottom: 0; z-index: var(--z-raised); display: flex; justify-content: center; margin-top: var(--space-4); padding-bottom: var(--space-2); pointer-events: none; }
 /* A little less padding beside the round spinner, which looks further in than a letter's edge. */
-.ap-tlstatus-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3) var(--space-1) calc(var(--space-3) - 2px); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--bg-200); color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); box-shadow: var(--shadow-float); }
+.ap-tlstatus-pill { --radius-pill: calc(var(--leading-sm) / 2 + var(--space-1) + 1px); display: inline-flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-1) var(--space-3) var(--space-1) calc(var(--space-3) - 2px); border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg-200); color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); box-shadow: var(--shadow-float); }
+/* Its spinner or tick sits on the first line, as a wrapped status pill's dot does. */
+.ap-tlstatus-pill > .ap-spinner { margin-block: calc((var(--leading-sm) - 12px) / 2); }
+.ap-tlstatus-pill > .ap-tlstatus-done { margin-block: calc((var(--leading-sm) - 14px) / 2); }
 /* With a way out under it: the pill, then the button, stacked; the button takes taps, the row around it doesn't. */
 .ap-tlstatus-act { flex-direction: column; align-items: center; gap: var(--space-3); }
 .ap-tlstatus-act > :not(.ap-tlstatus-pill) { pointer-events: auto; }
 .ap-tlstatus-act .ap-tlstatus-pill { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
-.ap-tlstatus-spin { width: 12px; height: 12px; box-sizing: border-box; border-radius: var(--radius-full); border: 2px solid color-mix(in srgb, var(--ink-muted) 35%, transparent); border-top-color: var(--accent); animation: ap-spin .8s linear infinite; }
-@keyframes ap-spin { to { transform: rotate(360deg); } }
+.ap-tlstatus-done { flex: none; color: var(--ok); }
+
 .ap-tlstatus-float { position: relative; height: 0; z-index: var(--z-float); pointer-events: none; }
 /* Placed right above the composer's row, whose top margin is --space-2: the pill's foot sits on that margin's top, clear of the composer by the same gap, in the space under the last message. */
 .ap-tlstatus-float :is(.ap-tlstatus-pill, .ap-wait) { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); white-space: nowrap; animation: ap-tlstatus-in var(--duration-medium) ease-out; }
@@ -1560,11 +2091,10 @@ pre.ap-termviewer-text { width: 80ch; font-family: var(--font-mono); font-size: 
 .ap-skel-name { height: 11px; }
 .ap-skel-text { height: 10px; }
 @keyframes ap-skel-pulse { 50% { opacity: .55; } }
-@media (prefers-reduced-motion: reduce) { .ap-tlstatus-spin { animation-duration: 2.4s; } .ap-tlstatus-float :is(.ap-tlstatus-pill, .ap-wait), .ap-tlstatus-top .ap-tlstatus-pill, .ap-skel { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ap-tlstatus-float :is(.ap-tlstatus-pill, .ap-wait), .ap-tlstatus-top .ap-tlstatus-pill, .ap-skel { animation: none; } }
 
 /* SelectionBar — replaces the composer while messages are being picked */
-.ap-selbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin: var(--space-2) var(--space-4) calc(var(--space-4) + var(--corner-clear)); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); background: var(--bg-200); border: 1px solid var(--accent); border-radius: var(--radius-lg); font-size: var(--text-ui); line-height: var(--leading-ui); }
-.ap-selbar .ap-btn { border-radius: var(--radius-sm); }
+.ap-selbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); margin: var(--space-2) var(--space-4) calc(var(--space-4) + var(--corner-clear)); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); background: var(--ground); border: 1px solid var(--accent); border-radius: var(--radius-lg); font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-selbar-count { font-weight: 600; font-variant-numeric: tabular-nums; }
 .ap-selbar-info { display: inline-flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
 /* The actions wrap, right-aligned, rather than run past the bar's edge where it is narrow; each button keeps its label on one line. */
@@ -1677,22 +2207,61 @@ label.ap-pref-setting-title { color: var(--ink); font-weight: 600; cursor: point
 .ap-font-option-active { background: var(--hover); }
 .ap-font-status { margin: 0; padding: var(--space-2); color: var(--ap-tone, var(--ink-muted)); font-size: var(--text-sm); line-height: var(--leading-sm); }
 
-/* Mention — the @name chip inside message text */
-/* A mention, room link or link chip is --control-sm tall, as a pick chip is, around running text's 15px: a span or link
-   is its font's box (19px in Inter) and 2.5px above and below, a button its own line height and 3px. Taller than the
-   22px line it sits in, a chip on the line under another overlaps it by a pixel or two, its padding past the line. */
-.ap-mention { display: inline; padding: 2.5px 6px; border-radius: var(--radius-sm); background: var(--denim-soft); color: var(--denim); font-weight: 600; white-space: nowrap; }
+/*
+ * Centered on the capitals: the building blocks for a label in a box, and an icon in a line of text. A font's box has
+ * room above and below its letters, and fonts split it differently (DejaVu Sans leaves more above, Inter less), so a
+ * label centered by its box (a line height, align-items: center, equal padding around a span) sits a pixel or two off
+ * its middle in some face. Where the browser can trim a box to its letters (text-box: trim-both cap alphabetic, from
+ * the top of the capitals to the baseline), the same room above and below centers them in any face; only a block can
+ * be trimmed. Elsewhere, the fallback below each one. An element takes one by its class and sets only its own size
+ * (--ap-pill-h, --ap-icon-size), colors and inline padding: these own its display, height and block padding.
+ *
+ * - .ap-chip: a chip in running text (a mention, a room or a link). An inline block, as a button already is: one moves
+ *   to the next line whole, and only one wider than its line wraps, inside its own box. Its padding is in em, so it
+ *   scales with its text: .37em, about 22px around 15px text, its line's height; a margin as deep takes it back, so it
+ *   never makes its line taller, and it sits centered on the capitals beside it. A description, cut off at its box,
+ *   leaves room past its lines for the chips in it; text ended with an ellipsis keeps its chips inline (below).
+ * - .ap-pill: a box --ap-pill-h tall, its border (--ap-pill-border) included, holding only its label.
+ * - .ap-pill-label: the label of a pill that holds more (an emoji, an avatar, a button), which centers it as a flex
+ *   item. Its box keeps .3em past the capitals and the baseline, for a label cut off at its box (ellipsized).
+ * - .ap-inline-icon: an icon --ap-icon-size square in a line of text, centered on its capitals, (1cap - size) / 2 off
+ *   the baseline; without the cap unit, a usual cap height, .7em.
+ */
+.ap-pill { display: inline-flex; align-items: center; justify-content: center; height: var(--ap-pill-h); box-sizing: border-box; white-space: nowrap; }
+.ap-inline-icon, .ap-media-ask-what::before { display: inline-block; width: var(--ap-icon-size); height: var(--ap-icon-size); vertical-align: calc((1cap - var(--ap-icon-size)) / 2); }
+/* Without the cap unit, a usual cap height. (Not as a declaration before it: one holding var() is never dropped.) */
+@supports not (height: 1cap) { .ap-inline-icon, .ap-media-ask-what::before { vertical-align: calc((.7em - var(--ap-icon-size)) / 2); } }
+@supports (text-box: trim-both cap alphabetic) {
+	.ap-chip { --ap-chip-pad: .37em; display: inline-block; text-box: trim-both cap alphabetic; line-height: inherit; padding-block: var(--ap-chip-pad); margin-block: calc(-1 * var(--ap-chip-pad)); }
+	.ap-chip.ap-linkchip-elsewhere { padding-block: calc(var(--ap-chip-pad) - 1px); }
+	/* Text ended with an ellipsis (a reply's quote, a preview's or link card's clamped text) hides an inline block that
+	   reaches past its end whole, name and all: a chip there stays inline, sized as without trimming, cut off mid-name. */
+	:is(.ap-reply-text, .ap-embed-desc) .ap-chip { display: inline; text-box: normal; padding-block: 1px; margin-block: 0; }
+	:is(.ap-reply-text, .ap-embed-desc) button.ap-chip { margin-block: -1px; line-height: var(--leading-ui); }
+	:is(.ap-reply-text, .ap-embed-desc) .ap-chip.ap-linkchip-elsewhere { padding-block: 0; }
+	.ap-description-text { padding-block: 2px; margin-block: -2px; }
+	.ap-pill { display: inline-block; height: auto; padding-block: calc((var(--ap-pill-h) - 2 * var(--ap-pill-border, 0px) - 1cap) / 2); text-box: trim-both cap alphabetic; }
+	.ap-pill-label { padding-block: .3em; margin-block: -.3em; text-box: trim-both cap alphabetic; }
+}
+/* Without trimming, a chip is --chip-inline tall around running text's 15px: a span or link is its font's box (19px in
+   Inter) and 2px above and below, a button its own line height and 2.5px, with a margin as deep that takes it back, so
+   it spills past its line as a span's does and never makes that line taller. In a heading, the heading's own line
+   height. Where small text is cut off at its box, a pixel above and below, so its edges aren't the part cut off; a chip
+   to another server's border is that pixel. */
+@supports not (text-box: trim-both cap alphabetic) {
+	.ap-chip { padding-block: 2px; }
+	button.ap-chip { padding-block: 2.5px; margin-block: -2.5px; line-height: var(--leading-ui); }
+	:is(h1, h2, h3, h4, h5, h6) button.ap-chip { line-height: inherit; }
+	.ap-chip.ap-linkchip-elsewhere { padding-block: 1px; }
+	:is(.ap-reply-text, .ap-embed-desc, .ap-description-text) .ap-chip { padding-block: 1px; }
+	:is(.ap-reply-text, .ap-embed-desc, .ap-description-text) button.ap-chip { margin-block: -1px; }
+	:is(.ap-reply-text, .ap-embed-desc, .ap-description-text) .ap-chip.ap-linkchip-elsewhere { padding-block: 0; }
+}
+
+/* Mention — the @name chip inside message text (an .ap-chip; in the composer, a span of its own) */
+.ap-mention { padding-inline: 6px; border-radius: var(--radius-sm); background: var(--denim-soft); color: var(--denim); font-weight: 600; white-space: nowrap; }
 .ap-mention-me { background: var(--accent); color: var(--on-accent); }
-/* A button is laid out as a box: a line height of its own sizes the highlight as a span's would be around the name, and
-   a margin as deep as its padding takes the padding back, so it spills past its line as a span's does and never makes
-   that line taller, whatever the line's height. */
-button.ap-mention { padding-block: 3px; margin-block: -3px; font-family: inherit; font-size: inherit; line-height: var(--leading-ui); border: 0; cursor: pointer; }
-/* In a heading, set larger than running text, the heading's own line height. */
-:is(h1, h2, h3, h4, h5, h6) button.ap-mention { line-height: inherit; }
-/* Where small text is cut off at its box (a reply's quote, a link card's or preview's clamped text, a description held
-   to three lines), a chip keeps a pixel of padding above and below, so its edges aren't the part cut off. */
-:is(.ap-reply-text, .ap-linkcard-text, .ap-embed-desc, .ap-description-text) .ap-mention { padding-block: 1px; }
-:is(.ap-reply-text, .ap-linkcard-text, .ap-embed-desc, .ap-description-text) button.ap-mention { margin-block: -1px; }
+button.ap-mention { font-family: inherit; font-size: inherit; border: 0; cursor: pointer; }
 .ap-msg-mention .ap-mention-me { box-shadow: 0 0 0 1px var(--bg-100); }
 /* Inline chips (inline code, mentions, room links): one that wraps is drawn on each line as a chip of its own, padding
    and corners on every piece, rather than one box cut open at the line ends. A chip that is a button (a mention or room
@@ -1705,21 +2274,42 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 .ap-mpick { position: absolute; inset-inline-start: var(--space-4); bottom: calc(100% + var(--space-1)); z-index: var(--z-menu); width: min(320px, calc(100% - 2 * var(--space-4))); max-height: 240px; overflow: auto; }
 /* Without room above, as over a timeline's first message being edited: below the field. */
 .ap-mpick-below { bottom: auto; top: calc(100% + var(--space-1)); }
+/* Restore over the field, where the picker sits, after one change took a lot of the draft out (DraftField.loss) */
+.ap-draft-undo { display: flex; align-items: center; gap: var(--space-3); width: auto; max-width: calc(100% - 2 * var(--space-4)); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
+.ap-draft-undo-text { flex: 1 1 auto; min-width: 0; }
+.ap-draft-undo-inside { bottom: var(--space-2); inset-inline: auto var(--space-2); }
+/* The field it sits in keeps room at its foot for it, so the last line typed isn't under it */
+.ap-draft-undo-room { padding-block-end: calc(var(--control-md) + 2 * var(--space-1) + 2 * var(--space-2)); }
 .ap-mpick-item { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-field); line-height: var(--leading-field); }
 .ap-mpick-active { background: var(--hover); }
 .ap-mpick-name { font-weight: 600; }
 .ap-mpick-id { color: var(--ink-muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-mpick-hit { background: transparent; color: var(--accent); }
+.ap-mpick-out > :is(.ap-avatar, .ap-mpick-role-glyph, .ap-mpick-name, .ap-mpick-id) { opacity: var(--opacity-dim); }
+.ap-mpick-out > .ap-mpick-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-mpick-out > .ap-mpick-id { flex: 0 1 auto; min-width: 3em; }
+.ap-mpick-tag { margin-inline-start: auto; flex: none; font-size: var(--text-xs); line-height: var(--leading-sm); color: var(--ink-muted); white-space: nowrap; }
+.ap-mpick-tag + .ap-mpick-kbd { margin-inline-start: 0; }
 .ap-mpick-kbd { margin-inline-start: auto; font: inherit; font-size: var(--text-xs); line-height: var(--leading-sm); padding: 0 var(--space-1_5); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-muted); }
 .ap-mpick-empty { padding: var(--space-2) var(--space-3); font-size: var(--text-ui); color: var(--ink-muted); }
 .ap-mpick-emoji-glyph { width: 24px; text-align: center; font-size: 20px; line-height: 24px; }
+/* A command (`ext:command_list`): its `/name`, hint and forms on one line, set as the composer sets a command, and its
+   description under them in muted text; each part cut short to the list's width. The server writes the hint and
+   description: each takes its own direction. */
+.ap-mpick-cmd { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.ap-mpick-cmd-line { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.ap-mpick-cmd-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The last row of a command's suggestions, which opens every command: in the accent, as a link. */
+.ap-mpick-browse { display: flex; flex-direction: column; color: var(--accent); font-weight: 600; }
+.ap-mpick-browse-none { color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; }
 
 /* Mention counts: an @ badge in accent beside the room, and in the jump bar */
 .ap-count-at { font-weight: 600; }
+/* An @ beside a count or in a disc: its glyph sits 1px below the digits' centre in the system font, Recursive and Nunito alike, so it rises 1px to sit level with them. */
+.ap-at { display: inline-block; translate: 0 -1px; }
 .ap-count-quiet { background: var(--bg-300); color: var(--ink); }
 /* Unread in a room or thread that isn't muted: ink softened with a little of the rooms list's ground and a touch of denim, so it reads cool, not grey; plain to see where the grey was not. Muted rows keep the grey. */
 .ap-room-unread .ap-count-quiet { background: color-mix(in srgb, color-mix(in srgb, var(--ink) 85%, var(--bg-000)) 82%, var(--denim)); color: var(--bg-000); }
-.ap-jumpbar-at { border-color: var(--accent); }
 
 /* System messages — from ~-prefixed user_ids (Appendix A.1): a quiet centered line, no avatar */
 .ap-msg-system { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) var(--space-6) 0; padding: var(--space-1) var(--space-3); font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); text-align: center; }
@@ -1731,11 +2321,18 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 /* Scoped system messages (Appendix A.1): ~private, ~room, ~server. A left-aligned card titled by its sender as the
    server names it, "Name (~user_id)"; never centered, since they run to paragraphs and code.
    Private ones are dashed: never stored, gone on reload. A code block in one wraps, with a Copy button clear of the text. */
-.ap-notice { margin: var(--space-3) var(--space-4) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-200); font-size: var(--text-field); line-height: var(--leading-field); color: var(--ink); text-align: start; }
+/* A scoped notice (Appendix A.1): a card in the text column, where thread cards sit. */
+.ap-notice { margin: var(--space-3) var(--space-4) 0 calc(var(--space-4) + var(--avatar-md) + var(--space-3)); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-200); font-size: var(--text-field); line-height: var(--leading-field); color: var(--ink); text-align: start; }
+@media (max-width: 719px) { .ap-notice { margin-inline-start: var(--space-4); } }
+/* Only you got it: a ghost of a card, dashed and without a ground, titled in private's plum beside its lock. */
 .ap-notice-private { border: 1px dashed var(--line-strong); background: transparent; }
-.ap-notice-head { display: flex; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-1); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
-.ap-notice-title { font-weight: 600; }
-.ap-notice-time { margin-inline-start: auto; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.ap-notice-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-bottom: var(--space-1); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
+.ap-notice-head > .ap-icon { --ap-icon-size: 12px; margin-inline-end: calc(-1 * var(--space-1)); color: var(--private); }
+.ap-notice-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ap-notice-private .ap-notice-title { color: var(--private); }
+.ap-notice-time { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The ×: a row's own action, kept from adding to the head's height. */
+.ap-notice-dismiss { flex: none; width: var(--control-sm); height: var(--control-sm); margin: calc((var(--leading-sm) - var(--control-sm)) / 2) calc(-1 * var(--space-2)) calc((var(--leading-sm) - var(--control-sm)) / 2) auto; }
 .ap-notice-body { min-width: 0; }
 .ap-notice pre { position: relative; padding-inline-end: 96px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-notice-copy { position: absolute; top: var(--space-1); inset-inline-end: var(--space-1); font-family: var(--font-sans); }
@@ -1751,15 +2348,33 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 .ap-embed-figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .ap-embed-figure .ap-embed-media { display: block; max-width: 100%; border-radius: var(--radius-md); }
 .ap-embed-imagelink { display: block; border-radius: var(--radius-md); }
+/* An animated image's Play / Pause, over the picture (its box, sized to the picture, starts at the figure's left):
+   a GIF badge in its middle while it holds still, a small pill in its top-left corner while it plays (on hover).
+   AnimatedImage hides its image while a still stands in for it, and while it waits to load one. */
+.ap-embed-animbox { position: relative; align-self: flex-start; max-width: 100%; }
+.ap-embed-playtoggle { position: absolute; top: var(--space-2); left: var(--space-2); display: inline-flex; align-items: center; gap: var(--space-1); height: var(--control-sm); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full); background: var(--scrim); color: var(--viewer-ink); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; cursor: pointer; }
+.ap-embed-playtoggle:hover { background: var(--viewer-ground); }
+.ap-embed-playtoggle-still { top: 50%; left: 50%; translate: -50% -50%; height: var(--control-xl); padding: 0 var(--space-4); gap: var(--space-1_5); font-size: var(--text-sm); }
+.ap-embed-playtoggle-still svg { width: 16px; height: 16px; }
+/* Where there's a pointer to hover with, the corner Pause shows only while the picture is hovered or the button
+   has the keyboard; a touch screen, which can't hover, always shows it. The Play badge always shows. */
+@media (hover: hover) {
+	.ap-embed-playtoggle:not(.ap-embed-playtoggle-still) { opacity: 0; }
+	.ap-embed-animbox:hover .ap-embed-playtoggle, .ap-embed-playtoggle:focus-visible { opacity: 1; }
+}
+img.ap-anim-held { display: none !important; }
+img.ap-anim-waiting { visibility: hidden; }
 .ap-embed-caption { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-embed-caption a { color: var(--denim); }
 .ap-embed-file, .ap-embed-pending { flex-direction: row; align-items: center; gap: var(--space-3); min-width: 260px; }
-.ap-embed-fileglyph { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--denim-soft); color: var(--denim); }
+.ap-embed-fileglyph { --ap-icon-size: 20px; display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--denim-soft); color: var(--denim); }
 .ap-embed-cardtext { display: flex; flex-direction: column; gap: var(--space-0_5); min-width: 0; }
 .ap-embed-pending { position: relative; overflow: hidden; border-style: dashed; border-color: var(--line-strong); }
 .ap-embed-pending .ap-embed-fileglyph { background: var(--bg-300); color: var(--ink-muted); }
 /* One that failed recedes, like other content that's there but won't come to anything: no longer dashed, as it waits for nothing. */
 .ap-embed-failed { border-style: solid; border-color: var(--line); opacity: var(--opacity-dim); }
+/* An image still being written, as it is on the sender's device: its progress along the picture's foot. */
+.ap-embed-localbox { position: relative; align-self: flex-start; max-width: 100%; overflow: hidden; border-radius: var(--radius-md); }
 .ap-embed-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--bg-300); }
 .ap-embed-progress i { display: block; height: 100%; background: var(--accent); }
 /* An audio clip takes the width other media may, so its scrubber is long enough to seek a voice note by */
@@ -1802,11 +2417,11 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 .ap-audio-waved .ap-audio-seek:not(:focus-visible)::-moz-range-thumb { opacity: 0; }
 .ap-audio-time { flex: none; font-size: var(--text-sm); line-height: var(--leading-sm); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
 .ap-audio-rate { flex: none; min-width: var(--control-lg); height: var(--control-sm); padding: 0 var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--bg-100); color: var(--ink-muted); font: inherit; font-size: var(--text-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
-.ap-audio-rate:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.ap-audio-rate:hover:not(:disabled) { background-image: linear-gradient(var(--hover), var(--hover)); color: var(--ink); }
 /* An embed's (x), on the corner of the slot holding it (position: relative): shows while the slot is hovered or it has focus, and always on touch screens */
-.ap-embed-remove { position: absolute; top: calc(-1 * var(--space-2)); inset-inline-end: calc(-1 * var(--space-2)); display: grid; place-items: center; width: var(--control-xs); height: var(--control-xs); padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-full); background: var(--bg-100); color: var(--ink-muted); cursor: pointer; opacity: 0; transition: opacity var(--duration-fast); }
+.ap-embed-remove { --ap-icon-size: 12px; --ap-icon-stroke: 2.5; position: absolute; top: calc(-1 * var(--space-2)); inset-inline-end: calc(-1 * var(--space-2)); display: grid; place-items: center; width: var(--control-xs); height: var(--control-xs); padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-full); background: var(--bg-100); color: var(--ink-muted); cursor: pointer; opacity: 0; transition: opacity var(--duration-fast); }
 :hover > .ap-embed-remove, .ap-embed-remove:focus-visible { opacity: 1; }
-.ap-embed-remove:hover { background: var(--hover); color: var(--ink); }
+.ap-embed-remove:hover { background-image: linear-gradient(var(--hover), var(--hover)); color: var(--ink); }
 @media (hover: none) { .ap-embed-remove { opacity: 1; } }
 /* Attachments: files on a draft, above the composer until it is sent. Images as thumbnails labeled with the name and size they will go out at; other files as file or audio cards. */
 .ap-attachments { display: flex; align-items: flex-end; gap: var(--space-3); overflow-x: auto; padding: var(--space-3) var(--space-4) var(--space-2); }
@@ -1828,7 +2443,7 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 .ap-attachment-text { cursor: default; }
 .ap-attachment-meta { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .ap-attachment-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ap-attachment-renamehint { display: none; align-items: center; gap: 3px; color: var(--ink); }
+.ap-attachment-renamehint { --ap-icon-size: 11px; --ap-icon-stroke: 2.5; display: none; align-items: center; gap: 3px; color: var(--ink); }
 .ap-attachment:hover .ap-attachment-renamehint, .ap-attachment-rename:focus-visible .ap-attachment-renamehint { display: inline-flex; }
 .ap-attachment:hover .ap-attachment-rename .ap-attachment-detail, .ap-attachment-rename:focus-visible .ap-attachment-detail { display: none; }
 @media (hover: none) {
@@ -1842,21 +2457,13 @@ button.ap-mention, a.ap-linkchip { max-width: 100%; white-space: normal; overflo
 .ap-attachment-renaming .ap-attachment-thumb img { width: 100%; max-width: none; }
 .ap-attachment-renaming .ap-attachment-label { padding-top: var(--space-1); padding-bottom: var(--space-1); }
 /* MessageEditor: a message being edited, in place; its text over its files, which can be removed or renamed, and Save */
-.ap-msgedit { display: flex; flex-direction: column; margin-top: 2px; background: var(--bg-200); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); }
-.ap-msgedit:focus-within { border-color: var(--focus); }
-.ap-msgedit .ap-attachments { padding: var(--space-3) var(--space-3) var(--space-1); }
-.ap-msgedit-field { display: block; width: 100%; box-sizing: border-box; min-height: calc(var(--leading-body) + 2 * var(--space-2)); max-height: 40vh; field-sizing: content; padding: var(--space-2) var(--space-3); border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); line-height: var(--leading-body); resize: none; outline: none; }
-/* Your own field (`field`), such as a ComposerEditable with `ap-msgedit-field`: its autocomplete picker anchors above it. */
-.ap-msgedit-wrap { position: relative; }
-.ap-msgedit-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: 0 var(--space-2) var(--space-2) var(--space-3); }
-.ap-msgedit-hint { margin-inline-end: auto; font-size: var(--text-xs); line-height: var(--leading-sm); color: var(--ink-muted); }
-.ap-msgedit-hint kbd { font: inherit; font-weight: 600; color: var(--ink); }
 /* terminal (§4.8.6): a header, then the screen, 80 columns by 40 rows, which the app draws with xterm.js at the font that
    fits the box's width, and as tall as the rows written (it sets the height). Its ground is the terminal theme's. */
 .ap-embed.ap-embed-terminal { width: var(--embed-terminal-w); max-width: 100%; overflow: hidden; border: 1px solid var(--line); background: var(--bg-rail); }
 .ap-embed-termhead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-1_5) var(--space-3); border-bottom: 1px solid var(--line); background: var(--bg-200); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ap-embed-terminal-closed .ap-embed-termhead { border-bottom: 0; }
 .ap-embed-termtitle { min-width: 0; margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-muted); }
-/* Copy (its text), Open (the stream on a page of its own, in a new tab) and Expand (the screen full screen, TerminalViewer). Pulled into the
+/* Copy (its text), Open (the stream on a page of its own, in a new tab), Expand (the screen full screen, TerminalViewer) and Close or Show. Pulled into the
    header's padding so the header keeps its height; their rings inside them, which the card's edge would cut outside. */
 .ap-embed-termbtn { flex: none; width: var(--control-sm); height: var(--control-sm); margin: calc(-1 * var(--space-1)); }
 .ap-embed-termbtn:last-child { margin-inline-end: calc(-1 * var(--space-1_5)); }
@@ -1869,16 +2476,16 @@ pre.ap-embed-termtext { font-family: var(--font-mono); font-size: var(--text-ui)
 .ap-embed-termscreen .xterm-viewport { overflow: hidden; }
 @media (max-width: 719px) { .ap-embed-termscreen { margin: var(--space-1_5); } }
 .ap-embed-ogcard { display: flex; flex-direction: column; overflow: hidden; width: min(100%, var(--embed-card-w)); border: 1px solid var(--line); background: var(--bg-200); color: var(--ink); text-decoration: none; }
-a.ap-embed-ogcard:hover { background: var(--hover); }
+a.ap-embed-ogcard:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
 /* Media that waits for a click (MediaAsk, and the sanitizer's copy of it in message bodies): a dashed box on a line of
    its own, where the image would be, what and where it is on one line, its buttons on the next. */
 .ap-media-ask { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); width: fit-content; max-width: 100%; margin-block: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px dashed var(--line-strong); border-radius: var(--radius-md); background: var(--bg-200); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); box-sizing: border-box; }
 .ap-media-ask-label { overflow-wrap: anywhere; }
 .ap-media-ask-what { font-weight: 600; }
 /* An icon of its kind before what it is, drawn in its text colour: from CSS, so the sanitizer's copy gets it too. */
-.ap-media-ask-what::before { content: ''; display: inline-block; width: 1.15em; height: 1.15em; margin-inline-end: var(--space-1); vertical-align: -0.2em; background: currentColor; -webkit-mask: var(--ap-media-ask-icon) center / contain no-repeat; mask: var(--ap-media-ask-icon) center / contain no-repeat; }
-.ap-media-ask-image { --ap-media-ask-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21'/%3E%3C/svg%3E"); }
-.ap-media-ask-video { --ap-media-ask-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5'/%3E%3Crect x='2' y='6' width='14' height='12' rx='2'/%3E%3C/svg%3E"); }
+.ap-media-ask-what::before { content: ''; --ap-icon-size: 1.15em; margin-inline-end: var(--space-1); background: currentColor; -webkit-mask: var(--ap-media-ask-icon) center / contain no-repeat; mask: var(--ap-media-ask-icon) center / contain no-repeat; }
+.ap-media-ask-image { --ap-media-ask-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E"); }
+.ap-media-ask-video { --ap-media-ask-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5'/%3E%3Crect x='2' y='6' width='14' height='12' rx='2'/%3E%3C/svg%3E"); }
 .ap-media-ask-audio { --ap-media-ask-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E"); }
 .ap-media-ask-url { color: var(--ink-muted); }
 .ap-media-ask-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: 100%; }
@@ -1899,10 +2506,10 @@ a.ap-embed-ogcard:hover { background: var(--hover); }
 .ap-embed-site { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 .ap-embed-desc { font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
-/* ReactionBar — chips under a message, and the palette */
+/* ReactionBar — chips under a message, and the + that opens the emoji picker */
 .ap-reactions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); max-width: 100%; }
 /* A long press on a chip lists who reacted: no text selection or callout on top of it. A disabled chip stays focusable for that, so it is aria-disabled. */
-.ap-rchip { font: inherit; display: inline-flex; align-items: center; gap: var(--space-1_5); height: var(--chip-h); padding: 0 calc(var(--space-2) + 1px); box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-200); color: var(--ink-muted); font-size: var(--text-ui); line-height: var(--leading-sm); font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ap-rchip { font: inherit; display: inline-flex; align-items: center; gap: var(--space-1_5); height: var(--chip-h); padding: 0 calc(var(--space-2) + 1px); box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--line-strong) 40%, transparent); border-radius: var(--radius-md); background: var(--bg-200); color: var(--ink-muted); font-size: var(--text-ui); line-height: var(--leading-sm); font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .ap-rchip:hover:not([aria-disabled='true']) { background: var(--hover); color: var(--ink); }
 .ap-rchip-mine { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
 .ap-rchip[aria-disabled='true'] { cursor: default; }
@@ -1910,17 +2517,18 @@ a.ap-embed-ogcard:hover { background: var(--hover); }
 .ap-rchip-count { font-weight: 600; }
 /* A custom emoji in a chip, and the placeholder for a key the client can't show (§4.7): its key is the tooltip. */
 .ap-rchip-emoji .ap-cemoji { height: 1.25em; vertical-align: middle; }
+.ap-rchip-text { display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-family: var(--font-sans); font-size: var(--text-ui); }
 .ap-rchip-placeholder { display: inline-block; width: 1em; height: 1em; box-sizing: border-box; border: 1.5px dashed currentColor; border-radius: var(--radius-sm); vertical-align: middle; opacity: var(--opacity-dim); }
+/* A reaction the message's sender suggests and nobody has made (ext:suggest_reactions): bare and faded, until hovered. */
+.ap-rchip.ap-rchip-suggested:not(:hover) { border-color: transparent; background: transparent; }
+.ap-rchip-suggested { opacity: var(--opacity-dim); }
 .ap-rchip-add { width: calc(var(--chip-h) + var(--space-2)); justify-content: center; padding: 0; visibility: hidden; }
-.ap-rpalette { display: inline-flex; align-self: flex-start; max-width: 100%; flex-wrap: wrap; gap: var(--space-0_5); margin-top: var(--space-1); padding: 3px; background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
-.ap-rpick { font-size: 18px; line-height: 1; }
-.ap-rpick-mine { background: var(--accent-soft); }
 .ap-msg:hover .ap-rchip-add, .ap-msg:focus-within .ap-rchip-add, .ap-rchip-add[aria-expanded='true'] { visibility: visible; }
 @media (prefers-reduced-motion: reduce) { .ap-rchip { transition: none; } }
 
 /* Room mentions and unknown mentions */
 .ap-mention-room { font: inherit; border: 0; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
-.ap-mention-room::before { content: "\21B3 "; font-weight: 400; }
+.ap-mention-room::before { content: "\21B3 "; content: "\21B3 " / ""; font-weight: 400; }
 .ap-mention-hash-room::before { content: none; }
 .ap-mention-unknown { color: var(--ink-muted); }
 /* A role's chip (`@&role`): a mention's tint, outlined so it reads as a group rather than one person, and only reads. */
@@ -1934,16 +2542,16 @@ a.ap-linkchip { text-decoration: none; }
 /* The icon is an inline no-break space, padded to its width and masked, not an inline block: a chip that wraps never
    leaves its icon at the end of one line and its first word on the next. */
 :is(.ap-linkchip-message, .ap-linkchip-room, .ap-linkchip-thread, .ap-linkchip-elsewhere)::before { content: '\00a0'; padding-left: .85em; background: currentColor; -webkit-mask: var(--ap-linkchip-icon) left center / .85em .85em no-repeat; mask: var(--ap-linkchip-icon) left center / .85em .85em no-repeat; }
-.ap-linkchip-message { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z'/%3E%3C/svg%3E"); }
-.ap-linkchip-room { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9h16M4 15h16M10 3 8 21M16 3l-2 18'/%3E%3C/svg%3E"); }
-.ap-linkchip-thread { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 10 5 5-5 5M4 4v7a4 4 0 0 0 4 4h12'/%3E%3C/svg%3E"); }
+.ap-linkchip-message { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z'/%3E%3C/svg%3E"); }
+.ap-linkchip-room { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='4' x2='20' y1='9' y2='9'/%3E%3Cline x1='4' x2='20' y1='15' y2='15'/%3E%3Cline x1='10' x2='8' y1='3' y2='21'/%3E%3Cline x1='16' x2='14' y1='3' y2='21'/%3E%3C/svg%3E"); }
+.ap-linkchip-thread { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 10 5 5-5 5'/%3E%3Cpath d='M4 4v7a4 4 0 0 0 4 4h12'/%3E%3C/svg%3E"); }
 .ap-linkchip-detail { font-weight: 400; opacity: var(--opacity-dim); }
 /* One to another server isn't a place here, so it isn't a mention: outlined rather than filled, in the ink of text, a
    globe (Lucide's) before its host, and an arrow after, since opening it leaves this server (the connect screen asks
    first). It has the height of a mention, its border in place of a pixel of padding, and the same 6px to its sides. */
-a.ap-linkchip-elsewhere { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20'/%3E%3C/svg%3E");
-	padding: 1.5px 5px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); font-weight: 600; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-a.ap-linkchip-elsewhere::after { content: " \2197"; font-weight: 400; color: var(--ink-muted); }
+a.ap-linkchip-elsewhere { --ap-linkchip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20'/%3E%3Cpath d='M2 12h20'/%3E%3C/svg%3E");
+	padding-inline: 5px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); font-weight: 600; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+a.ap-linkchip-elsewhere::after { content: " \2197"; content: " \2197" / ""; font-weight: 400; color: var(--ink-muted); }
 a.ap-linkchip-elsewhere:hover { background: var(--hover); }
 .ap-status-retry { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .ap-profedit-avbtns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
@@ -1981,17 +2589,26 @@ a.ap-linkchip-elsewhere:hover { background: var(--hover); }
 .ap-dmintro-detail, .ap-dmintro-text { margin: 0; font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); }
 .ap-dmintro-detail { overflow-wrap: anywhere; }
 .ap-dmintro-private { color: var(--private); font-weight: 600; }
-.ap-dmintro-private svg { display: inline-block; margin-inline-end: var(--space-2); vertical-align: -2px; }
-/* AddedBanner — under a private room's header when someone else added you: what happened, its × in the corner, then Mute, Leave and Dismiss. */
-.ap-addedbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-1) var(--space-2); margin: var(--space-3) var(--space-4) var(--space-1); padding: var(--space-1) var(--space-1) var(--space-2) var(--space-3); border: 1px solid color-mix(in srgb, var(--private) 30%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--private-soft) 70%, var(--bg-100)); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
-/* Its sentence beside the × in the top corner, centred on the ×'s first line; its actions in one row under both. */
+.ap-dmintro-private svg { --ap-icon-size: 13px; margin-inline-end: var(--space-2); }
+/* AddedBanner — under a private room's header when someone else added you: what happened, then Mute, Leave and its × in the
+   top corner, on the sentence's first line however far it wraps (as ActionBanner's). */
+.ap-addedbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-1) var(--space-3); margin: var(--space-3) var(--space-4) var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid color-mix(in srgb, var(--private) 30%, transparent); border-radius: var(--radius-lg); background: var(--ground); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
 .ap-addedbar-text { min-width: 0; margin: 0; padding-block: calc((var(--control-md) - var(--leading-ui)) / 2); }
-.ap-addedbar-actions, .ap-addedbar-error { grid-column: 1 / -1; }
-.ap-addedbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ap-addedbar-actions { display: flex; align-items: center; gap: var(--space-1); }
+.ap-addedbar-actions .ap-addedbar-note { padding-inline: var(--space-2); }
+.ap-addedbar-error { grid-column: 1 / -1; }
+/* Its buttons outlined in the card's own plum, mixed into its ground, not the page's grey line. */
+.ap-addedbar .ap-btn { border-color: color-mix(in oklab, var(--ground), var(--private) 40%); background: color-mix(in oklab, var(--ground), var(--private) 6%); }
+.ap-addedbar .ap-btn:not(.ap-btn-primary):hover:not(:disabled) { border-color: color-mix(in oklab, var(--ground), var(--private) 60%); background: color-mix(in oklab, var(--ground), var(--private) 14%); }
+/* In a narrow room, Mute and Leave as square icons (their words for screen readers, and as tooltips), so the sentence keeps one line. */
+@container (max-width: 560px) {
+	.ap-addedbar .ap-btn { width: var(--control-md); padding: 0; justify-content: center; }
+	.ap-addedbar-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+}
 /* PeoplePicker (PrivateRoomForm, AddMembersForm) — the people picked, as chips in a field, then everyone who matches, as a listbox; at the limit, your
    private rooms to leave instead. */
 .ap-pick-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); height: auto; min-height: var(--control-lg); padding: 2px var(--space-1); cursor: text; }
-.ap-pick-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; height: var(--control-sm); padding: 0 2px; box-sizing: border-box; border-radius: var(--radius-full); background: var(--private-soft); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); font-weight: 500; cursor: default; }
+.ap-pick-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; height: var(--chip-inline); padding: 0 2px; box-sizing: border-box; border-radius: var(--radius-full); background: var(--private-soft); color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); font-weight: 500; cursor: default; }
 .ap-pick-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-pick-chip-remove { flex: none; width: 18px; height: 18px; }
 .ap-pick-input { flex: 1; min-width: 96px; height: var(--control-md); padding: 0 var(--space-1); border: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--text-field); line-height: var(--leading-field); font-weight: 400; outline: none; }
@@ -2047,15 +2664,40 @@ a.ap-linkchip-elsewhere:hover { background: var(--hover); }
 .ap-search-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-2); }
 .ap-search-footnote { margin: 0; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
 .ap-search-foot .ap-btn { flex: none; margin-inline-start: auto; }
+/* CommandReference: every command as a document, as KeyboardShortcuts shows its keys: a heading per section, each
+   command (a form like any) its `/name` and hint as code over its description and what it requires. */
+.ap-cmdref-code, .ap-mpick-cmd-name, .ap-mpick-cmd-args { font-family: var(--font-mono); }
+.ap-cmdref-code { font-size: var(--text-ui); line-height: var(--leading-ui); color: var(--ink-muted); overflow-wrap: anywhere; }
+.ap-cmdref-name { color: var(--ink); font-weight: 600; }
+.ap-cmdcard { padding: var(--space-2) var(--space-3); }
+.ap-cmdref-desc { margin: 0; color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); unicode-bidi: plaintext; }
+/* Its body shows its scrollbar while it scrolls, so it's plain there's more below: a styled WebKit scrollbar stays shown
+   where an overlay one hides (Chrome and Safari, phones too); Firefox takes the standard properties. Only the body
+   scrolls: at its tallest, the frame inside the dialog's border would scroll the dialog by that border too. */
+.ap-cmdref { overflow: hidden; }
+.ap-cmdref .ap-dialog-body { scrollbar-gutter: stable; }
+.ap-cmdref .ap-dialog-body::-webkit-scrollbar { width: 8px; }
+.ap-cmdref .ap-dialog-body::-webkit-scrollbar-thumb { border-radius: var(--radius-full); background: var(--line-strong); }
+@supports not selector(::-webkit-scrollbar) { .ap-cmdref .ap-dialog-body { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; } }
+/* A command's code, as a button that uses it: the document's text all the same, underlined under the pointer. */
+.ap-cmdref-use { padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ap-cmdref-use:hover .ap-cmdref-name { text-decoration: underline; }
+/* What a command fails without, as a small label under its description, in words (not by color alone). */
+.ap-cmdref-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-1) 0 0; }
+.ap-cmdref-required { padding: 0 var(--space-1_5); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: var(--text-xs); line-height: var(--leading-sm); font-weight: 600; }
+.ap-cmdref-room { border-style: dashed; }
 /* KeyboardShortcuts: titled groups in as many columns as fit, each row what a shortcut does and, at its end, its keys. */
 .ap-keys { --dialog-w: 760px; }
-.ap-keys-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-6) var(--space-8); }
-.ap-keys-group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+/* Columns, not a grid: each group sits under the one before it in its column, so a tall group leaves no gap beside it. */
+.ap-keys-groups { columns: 240px; column-gap: var(--space-8); }
+.ap-keys-group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; break-inside: avoid; }
+.ap-keys-group + .ap-keys-group { margin-top: var(--space-6); }
 .ap-keys-title { margin: 0; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 600; }
 .ap-keys-list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
 .ap-keys-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .ap-keys-label { min-width: 0; color: var(--ink); font-size: var(--text-ui); line-height: var(--leading-ui); }
-.ap-keys-where { display: block; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ap-keys-where { display: block; margin: 0; color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ap-keys-title + .ap-keys-where { margin-top: calc(var(--space-1) - var(--space-2)); }
 .ap-keys-keys { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: var(--space-1); max-width: 60%; margin: 0; }
 .ap-keys-or { color: var(--ink-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
 .ap-keys-combo { display: inline-flex; gap: 2px; font: inherit; }
@@ -2067,5 +2709,33 @@ a.ap-linkchip-elsewhere:hover { background: var(--hover); }
 .ap-quota-bar i { width: 10px; height: 6px; border-radius: var(--radius-sm); background: var(--bg-300); }
 .ap-quota-bar .ap-quota-on { background: var(--private); }
 /* A Callout for what stands in the way, such as a limit reached. */
-.ap-callout-warn { border-inline-start-color: var(--warn);
- background: var(--bg-200); }
+.ap-callout-warn { border-color: color-mix(in srgb, var(--warn) 70%, transparent); background: var(--bg-200); }
+
+/*
+ * Forced colors (Windows High Contrast): the system's palette replaces backgrounds and drops box-shadows, so whatever
+ * shows a state only that way (the message the keyboard is on, the option it's on in a picker, a chosen segment, a
+ * switch that's on, presence, the bar on the open room) gets an outline or a system color of its own. Nothing here
+ * applies otherwise.
+ */
+@media (forced-colors: active) {
+	.ap-mark { forced-color-adjust: none; color: CanvasText; border: 1px solid CanvasText; }
+	.ap-mark-failed { border-width: 2px; }
+	/* The stacked sign-in choices' hairlines, which forced colours would paint as Canvas. */
+	.ap-seg-stacked .ap-seg-item + .ap-seg-item::before { forced-color-adjust: none; background: GrayText; }
+	/* The focus ring's own outline, inset: forced colors draw it in the system's color. */
+	.ap-msg:focus-visible, :is(.ap-mpick-active, .ap-font-option-active, .ap-pick-row-active, .ap-search-row-active, .ap-seg-on, .ap-choice-on, .ap-preferences-nav button[aria-current='page']) { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
+	:is(.ap-room-active, .ap-msg-mention)::before, .ap-msg:focus-visible::before, .ap-shell-handle::after { forced-color-adjust: none; background: CanvasText; }
+	.ap-shell-handle:is(:hover, :focus-visible)::after, .ap-shell-handle-resizing::after { background: Highlight; }
+	.ap-switch { border: 1px solid ButtonText; }
+	.ap-switch span { forced-color-adjust: none; background: ButtonText; }
+	.ap-switch[aria-checked='true'] span { background: Highlight; }
+	/* The rows' transparent edge (a wider target, out to the pane's edge) is drawn in the system's text color otherwise. */
+	.ap-shell-sidebody .ap-room, .ap-timeline .ap-msg:not(.ap-msg-system) { border-inline-start-color: Canvas; }
+	.ap-member { border-inline-end-color: Canvas; }
+	/* Each status keeps its shape (its mask); only the color is the system's. */
+	.ap-presence { forced-color-adjust: none; background: CanvasText; }
+	/* The edited dot, and its pill, drawn only by their background: in the system's text color, its words in the page's. */
+	.ap-msg-edited-pill { forced-color-adjust: none; background: CanvasText; color: Canvas; }
+	:is(.ap-msg:not(.ap-msg-dismissed) .ap-msg-edited:hover, .ap-msg:focus-visible .ap-msg-edited, .ap-msg-held .ap-msg-edited) > .ap-msg-edited-pill { background: CanvasText; }
+	.ap-remote-badge { forced-color-adjust: none; background: CanvasText; color: Canvas; }
+}

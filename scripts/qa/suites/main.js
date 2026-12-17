@@ -20,8 +20,30 @@ import {
 	wait
 } from '../lib/helpers.js';
 
+/** How far down from the timeline's top hover-messages steps, scrolled to its start: within it on the probes' desktop. */
+const HOVER_REACH = 520;
+/** scroll-timeline's wheel steps of 120px, up from the timeline's end: short of its start, so no step is clamped. */
+const SCROLL_STEPS = 12;
+/** How far up from the timeline's foot scroll-timeline's pointer rests. */
+const SCROLL_POINTER_RISE = 200;
+
 /** A busy account, for the `-busy` perf probes: 40 more rooms, and a long history in general. */
 const BUSY = { manyRooms: 40, filler: { general: 1500 } };
+
+/** switch-room-repeat-busy's round trips: measured, after one that loads both rooms. */
+const SWITCH_ROUNDS = 5;
+
+/**
+ * `rounds` round trips from general to room 20 and back, letting each room settle for 500 ms before leaving it,
+ * in fake-clock steps of `step` ms (`measure`'s own when not given).
+ */
+const switchRooms = async (p, wait, rounds, step) => {
+	for (let i = 0; i < rounds; i++)
+		for (const room of ['room 20', 'general']) {
+			await roomList(p).getByText(room, { exact: true }).first().click();
+			await wait(500, step);
+		}
+};
 
 const own = async (p) => {
 	await send(p, 'A message of my own, to select and edit.');
@@ -327,7 +349,21 @@ export default {
 		// draws there, which the desktop loads can't see (panels drawn after the first screen, the pane filled newest first).
 		{ name: 'load-phone', viewport: { width: VIEWPORTS.phone.width, height: VIEWPORTS.phone.height } },
 		{ name: 'load-phone-busy', viewport: { width: VIEWPORTS.phone.width, height: VIEWPORTS.phone.height }, knobs: BUSY },
-		{ name: 'switch-room-busy', knobs: BUSY, settle: 1000, action: (p) => roomList(p).getByText('room 20', { exact: true }).first().click() },
+		// growth: false, as for every probe that replaces one view with another: see `metricsOf` in lib/budget.js.
+		{ name: 'switch-room-busy', knobs: BUSY, settle: 1000, growth: false, action: (p) => roomList(p).getByText('room 20', { exact: true }).first().click() },
+		{
+			// Back and forth between two rooms, once a first round trip has loaded both: what a round trip leaves behind.
+			// Its nodeGrowth and listenerGrowth are a leak's signal, since a view still held once it closes adds to them on
+			// every round; its heapGrowthKB is mostly V8 optimizing the code (about 100 KB a round over these five, 16 a
+			// round after them), which the fake clock makes the same each run. The first round counts nothing, so it takes
+			// long steps.
+			name: 'switch-room-repeat-busy',
+			knobs: BUSY,
+			cost: 6,
+			settle: 1000,
+			setup: (p, { wait }) => switchRooms(p, wait, 1, 500),
+			action: (p, { wait }) => switchRooms(p, wait, SWITCH_ROUNDS)
+		},
 		{
 			name: 'send-message-busy',
 			knobs: BUSY,
@@ -343,33 +379,111 @@ export default {
 		{ name: 'sidebar-collapse', action: (p) => button(p, 'Collapse sidebar').click() },
 		{ name: 'member-list-hide', action: (p) => button(p, 'Hide member list').click() },
 		{ name: 'member-list-overlay-open', viewport: VIEWPORTS.tablet, action: (p) => p.getByRole('button', { name: /member list/i }).first().click() },
-		{ name: 'open-thread', settle: 1000, action: (p) => roomList(p).getByText('Deploy checklist', { exact: true }).first().click() },
+		{ name: 'open-thread', settle: 1000, growth: false, action: (p) => roomList(p).getByText('Deploy checklist', { exact: true }).first().click() },
 		{ name: 'open-preferences', settle: 800, action: (p) => button(p, /^Open preferences/).click() },
 		{
+			// Up the timeline from its end by wheel, the pointer resting over it as the messages pass under it. Measured from
+			// the timeline's own edges, not the window's, so what sits above it (the header, a description's first lines)
+			// doesn't change what passes under the pointer: it rests a fixed way up from the timeline's foot, where the
+			// scroll starts, and the scroll stops short of the top, whose clamp would make the last steps depend on how
+			// tall the timeline is.
 			name: 'scroll-timeline',
 			settle: 500,
-			setup: (p) => timeline(p).hover(),
+			setup: async (p) => {
+				const box = await timeline(p).boundingBox();
+				if (!box) throw new Error('scroll-timeline: no timeline');
+				await p.mouse.move(box.x + box.width / 2, box.y + box.height - SCROLL_POINTER_RISE);
+			},
 			action: async (p) => {
-				for (let i = 0; i < 20; i++) {
+				for (let i = 0; i < SCROLL_STEPS; i++) {
 					await p.mouse.wheel(0, -120);
 					await p.waitForTimeout(16);
 				}
+				if ((await timeline(p).evaluate((el) => el.scrollTop)) <= 0) throw new Error('scroll-timeline: reached the top, so its last steps depend on the timeline\'s height: take fewer steps');
 			}
 		},
+		{
+			// Typing in a long draft that names a role no one in the room holds (the line over the composer names its
+			// holders): what checks the roles mustn't render the draft on each key.
+			name: 'type-composer-role',
+			settle: 400,
+			setup: async (p) => {
+				await roomList(p).getByText('engineering', { exact: true }).first().click();
+				await composer(p).click();
+				await p.keyboard.insertText(`@&moderator ${'Here is the plan, with **bold** and `code` and a [link](https://example.com). '.repeat(40)}`);
+			},
+			action: (p) => p.keyboard.type('can you review the migration plan today please', { delay: 20 })
+		},
 		{ name: 'type-composer', settle: 400, setup: (p) => composer(p).click(), action: (p) => p.keyboard.type('The quick brown fox jumps over @a', { delay: 20 }) },
+		{
+			// Typing at the end of a draft of 30 lines, each its own block as Chrome writes them: what each key does mustn't
+			// grow with the lines before the caret more than reading them back takes.
+			name: 'type-composer-lines',
+			settle: 400,
+			setup: async (p) => {
+				await composer(p).click();
+				for (let line = 0; line < 30; line++) {
+					if (line) await p.keyboard.press('Shift+Enter');
+					await p.keyboard.insertText('A long paragraph of the reply, which took a while to write.');
+				}
+			},
+			action: (p) => p.keyboard.type('and the end of it', { delay: 20 })
+		},
 		{
 			name: 'hover-messages',
 			settle: 300,
 			action: async (p) => {
 				await timeline(p).evaluate((el) => (el.scrollTop = 0));
 				await p.waitForTimeout(200);
+				const box = await timeline(p).boundingBox();
+				if (!box) throw new Error('hover-messages: no timeline');
+				if (box.height < HOVER_REACH) throw new Error(`hover-messages: the timeline is ${box.height}px tall, short of the ${HOVER_REACH}px it steps down`);
 				// Down the messages' gutter (avatars, hover times), whose sizes are fixed: not through their text or their
 				// toolbars, whose widths follow the system font, so a line there would cross different links and buttons on
 				// one machine than on another (a toolbar's words reach x 640 with DejaVu Sans, CI's, and not with Inter).
-				for (let y = 80; y < 720; y += 16) {
-					await p.mouse.move(300, y);
+				// Measured from the timeline's own top, scrolled to its start, not the window's: what sits above it (the
+				// header, a description's first lines) doesn't move where the steps land against the messages and the gaps
+				// between them.
+				for (let y = 8; y < HOVER_REACH; y += 16) {
+					await p.mouse.move(box.x + 52, box.y + y);
 					await p.waitForTimeout(16);
 				}
+			}
+		},
+		{
+			// Across one message's toolbar, button by button and back, each found where it is: what hover-messages,
+			// down the gutter, leaves out.
+			name: 'hover-toolbar',
+			settle: 300,
+			setup: async (p) => {
+				await lastMessage(p).hover({ position: { x: 40, y: 12 } });
+				await lastMessage(p).getByRole('toolbar', { name: 'Message actions' }).waitFor();
+			},
+			action: async (p) => {
+				const buttons = await lastMessage(p).getByRole('toolbar', { name: 'Message actions' }).getByRole('button').all();
+				const centers = [];
+				for (const button of buttons) {
+					const box = await button.boundingBox();
+					if (box) centers.push({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+				}
+				for (const { x, y } of [...centers, ...centers.slice().reverse()]) {
+					await p.mouse.move(x, y);
+					await p.waitForTimeout(16);
+				}
+			}
+		},
+		{
+			// The ⋯ menu: every action as a row of icon and words, opened and put away with Escape.
+			name: 'message-menu',
+			settle: 300,
+			setup: async (p) => {
+				await lastMessage(p).hover({ position: { x: 40, y: 12 } });
+				await lastMessage(p).getByRole('button', { name: 'More actions' }).waitFor();
+			},
+			action: async (p) => {
+				await lastMessage(p).getByRole('button', { name: 'More actions' }).click();
+				await lastMessage(p).getByRole('toolbar', { name: 'Message actions', exact: true }).and(p.locator('[aria-orientation="vertical"]')).waitFor();
+				await p.keyboard.press('Escape');
 			}
 		}
 	]

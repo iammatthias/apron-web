@@ -1,5 +1,6 @@
 import type { ChatClient } from '$lib/protocol/client';
-import { isMentionableRole } from '$lib/protocol/markdown';
+import { isMentionableRole, type MentionPerson } from '$lib/protocol/markdown';
+import { compareLogIds, type TimelineState } from '$lib/protocol/reducer';
 import type { Identity } from '$lib/protocol/types';
 
 /**
@@ -35,6 +36,86 @@ export function absentMentions(mentions: readonly string[], room: { members?: re
 	if (!members || (room.memberCount !== undefined && room.memberCount > members.length)) return [];
 	const memberIds = new Set(members.map((member) => member.user_id));
 	return [...new Set(mentions)].filter((userId) => !memberIds.has(userId) && !skip(userId));
+}
+
+/**
+ * The IDs of `members` while they're all known, as `absentMentions` needs them: undefined before any listing, or when
+ * the server listed only some (`memberCount`), since then anyone could be one.
+ */
+export function knownMemberIds(members: readonly Identity[] | undefined, memberCount: number | undefined): ReadonlySet<string> | undefined {
+	if (!members || (memberCount !== undefined && memberCount > members.length)) return undefined;
+	return new Set(members.map((member) => member.user_id));
+}
+
+/**
+ * The user IDs that `messages` mention (`body.mentions`, §3.5) who aren't among `memberIds` (`knownMemberIds`), once
+ * each, in the order mentioned, as written: none while the members aren't all known. Members are listed by their
+ * current IDs, so `current` gives the one an ID written before a change is now (§3.3): she's no less here for it.
+ * A `mentions` that isn't a list (anyone may send one) names no one.
+ */
+export function absentInMessages(messages: readonly { body?: { mentions?: unknown } }[], memberIds: ReadonlySet<string> | undefined, current: (userId: string) => string = (userId) => userId): string[] {
+	if (!memberIds) return [];
+	const absent = new Set<string>();
+	for (const message of messages) {
+		const mentions = message.body?.mentions;
+		if (!Array.isArray(mentions)) continue;
+		for (const userId of mentions) if (typeof userId === 'string' && !absent.has(userId) && !memberIds.has(current(userId))) absent.add(userId);
+	}
+	return [...absent];
+}
+
+/**
+ * A stylesheet that greys, in a pane's message text, the mention chips of `userIds` (those not in the room), the way
+ * the composer greys a draft's (`ap-mention-quiet` in apron.css). The browser matches it, so no row draws again as
+ * people join or leave. Each ID is escaped to hex beyond `[A-Za-z0-9_-]`, so nothing in one ends the rule. Empty
+ * for no one.
+ */
+export function absentMentionsCss(userIds: readonly string[]): string {
+	if (!userIds.length) return '';
+	const escape = (id: string) => id.replace(/[^A-Za-z0-9_-]/gu, (char) => `\\${char.codePointAt(0)!.toString(16)} `);
+	const selectors = userIds.map((id) => `.ap-timeline .ap-msg-text .ap-mention[data-user-id="${escape(id)}"]`);
+	return `${selectors.join(',\n')} { background: color-mix(in srgb, var(--ink-muted) 14%, transparent); color: var(--ink-muted); }`;
+}
+
+/**
+ * Says on a mention chip in a message why it's greyed (`absentMentionsCss`): while its person is among `absent`, its
+ * tooltip and accessible description add `note`; once they aren't, they're as rendered. For the chip at or around
+ * `target`, as the pointer or focus reaches it, so no row draws again for it.
+ */
+export function noteAbsentMention(target: EventTarget | null, absent: ReadonlySet<string>, note: string): void {
+	if (!(target instanceof Element)) return;
+	const chip = target.closest<HTMLElement>('.ap-msg-text .ap-mention[data-user-id]');
+	if (!chip) return;
+	const own = (chip.dataset.ownTitle ??= chip.title);
+	if (absent.has(chip.dataset.userId ?? '')) {
+		// The same words for a screen reader: a description of its own takes the place of the title's, @user_id and all.
+		const tip = own ? `${own} · ${note}` : note;
+		chip.title = tip;
+		chip.setAttribute('aria-description', tip);
+	} else {
+		if (own) chip.title = own;
+		else chip.removeAttribute('title');
+		chip.removeAttribute('aria-description');
+	}
+}
+
+const NO_ONE: MentionPerson[] = [];
+
+/**
+ * Those of `known` (everyone the session knows) a composer may mention though they aren't among `members`, marked
+ * `outside`, to follow who is: none while the members aren't all known (`memberCount`), as `absentMentions`, and never
+ * those `skip` names (you, the system identities, guests).
+ */
+export function outsidersOf(known: readonly Identity[], members: readonly Identity[] | undefined, memberCount: number | undefined, skip: (user: Identity) => boolean): MentionPerson[] {
+	if (!members || (memberCount !== undefined && memberCount > members.length)) return NO_ONE;
+	const here = new Set(members.map((member) => member.user_id));
+	const outside: MentionPerson[] = [];
+	for (const user of known) {
+		if (here.has(user.user_id) || skip(user)) continue;
+		const roles = Array.isArray(user.roles) ? user.roles.filter((role) => typeof role === 'string') : [];
+		outside.push({ id: user.user_id, ...(user.name ? { name: user.name } : {}), ...(user.avatar ? { avatar: user.avatar } : {}), ...(roles.length ? { roles } : {}), outside: true });
+	}
+	return outside.length ? outside : NO_ONE;
 }
 
 /**
@@ -109,6 +190,28 @@ export function memberSections<T>(people: readonly T[], statusOf: (person: T) =>
 	return sections.filter((section) => section.people.length);
 }
 
+/**
+ * When each user last wrote in a room, as far as this client has seen: the `message_id` of their newest message there
+ * (deleted ones too), by `user_id`. One pass over the timeline, newest first.
+ */
+export function lastWrote(timeline: Pick<TimelineState, 'order' | 'events'>): Map<string, string> {
+	const last = new Map<string, string>();
+	for (let index = timeline.order.length - 1; index >= 0; index--) {
+		const event = timeline.events[timeline.order[index]];
+		const id = event?.from?.user_id;
+		if (id !== undefined && !last.has(id)) last.set(id, event.message_id);
+	}
+	return last;
+}
+
+/** `people` by who wrote last (`lastWrote`), newest first, then those not seen writing, each in the order given. */
+export function byLastWrote<T extends { user_id: string }>(people: readonly T[], last: ReadonlyMap<string, string>): T[] {
+	return people
+		.map((person, index) => ({ person, index, at: last.get(person.user_id) }))
+		.sort((a, b) => (a.at === undefined ? (b.at === undefined ? a.index - b.index : 1) : b.at === undefined ? -1 : compareLogIds(b.at, a.at) || a.index - b.index))
+		.map(({ person }) => person);
+}
+
 /** Someone who couldn't be added to a room, with the server's words why. */
 export interface Refusal {
 	userId: string;
@@ -131,7 +234,7 @@ export async function addMembers(client: Pick<ChatClient, 'joinRoom'>, roomId: s
 	return refused;
 }
 
-/** Who couldn't be added, by name, and the server's words why: "Couldn’t add Carol: …". */
+/** Who couldn't be added, by name, and the server's words why: "Unable to add Carol: …". */
 export function couldNotAdd(refused: readonly Refusal[], nameOf: (userId: string) => string): string {
-	return refused.map(({ userId, message }) => `Couldn’t add ${nameOf(userId)}: ${message.replace(/[.\s]+$/, '')}.`).join(' ');
+	return refused.map(({ userId, message }) => `Unable to add ${nameOf(userId)}: ${message.replace(/[.\s]+$/, '')}.`).join(' ');
 }

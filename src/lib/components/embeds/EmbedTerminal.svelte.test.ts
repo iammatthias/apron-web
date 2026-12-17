@@ -8,6 +8,7 @@ import { button, byRole, press, queryByRole, render, stubDialog, unmount } from 
 import { fakeBuffer, fakeLine, FakeTerminal } from '$lib/test/fake-xterm';
 import { directory } from '$lib/ui/directory.svelte';
 import { blankSnapshot } from '$lib/ui/session.svelte';
+import { closedTerminals } from '$lib/ui/terminal-closed.svelte';
 import { VIEWER_FIT, VIEWER_SCROLLBACK } from '$lib/ui/terminal-screen';
 import { terminalViewer } from '$lib/ui/terminal-viewer.svelte';
 import { loadXterm } from '$lib/ui/xterm';
@@ -24,8 +25,6 @@ vi.mock('$lib/ui/xterm', async () => {
 	};
 	return { loadXterm, loadTerminalScreen };
 });
-vi.mock('$app/state', async () => ({ page: (await import('$lib/test/app-page.svelte')).page }));
-vi.mock('$app/navigation', async () => ({ pushState: (await import('$lib/test/app-page.svelte')).pushState }));
 
 const ESC_C = '\u001bc';
 const text = (written: Array<string | Uint8Array>) => written.map((part) => (typeof part === 'string' ? part : new TextDecoder().decode(part)));
@@ -34,14 +33,29 @@ const text = (written: Array<string | Uint8Array>) => written.map((part) => (typ
 function serve() {
 	const responses: { push: (text: string) => void; end: () => void; fail: () => void }[] = [];
 	const urls: string[] = [];
-	setLiveFetch(async (url) => {
+	const signals: (AbortSignal | null | undefined)[] = [];
+	setLiveFetch(async (url, init) => {
 		urls.push(url);
+		signals.push(init.signal);
 		let controller!: ReadableStreamDefaultController<Uint8Array>;
 		const body = new ReadableStream<Uint8Array>({ start: (c) => (controller = c) });
 		responses.push({ push: (chunk) => controller.enqueue(new TextEncoder().encode(chunk)), end: () => controller.close(), fail: () => controller.error(new TypeError('dropped')) });
 		return new Response(body);
 	});
-	return { urls, responses };
+	return { urls, signals, responses };
+}
+
+/**
+ * Drops the first response, and runs the clock on to the reader's first try again, a second later
+ * (`LIVE_RETRY_MS[0]`): on fake timers, so the test doesn't wait it out, however slow the machine.
+ */
+async function dropAndRetry(server: ReturnType<typeof serve>): Promise<void> {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	server.responses[0].fail();
+	await vi.advanceTimersByTimeAsync(999);
+	expect(server.responses).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(server.responses).toHaveLength(2);
 }
 
 function show(embed: EmbedRecord): HTMLElement {
@@ -57,11 +71,14 @@ beforeAll(stubDialog);
 afterEach(() => {
 	// Unmounted before the fakes are cleared: a screen loads a moment after its embed mounts.
 	unmount();
+	vi.useRealTimers();
 	terminalViewer.open = false;
 	terminalViewer.view = undefined;
 	page.state = {};
 	pushes.length = 0;
 	setLiveFetch();
+	localStorage.clear();
+	closedTerminals.load();
 	directory.forget();
 	FakeTerminal.made = [];
 	vi.mocked(loadXterm).mockClear();
@@ -94,8 +111,7 @@ describe('a terminal embed (§4.8.6)', () => {
 		await vi.waitFor(() => expect(server.responses).toHaveLength(1));
 		server.responses[0].push('$ make\r\n');
 		await vi.waitFor(() => expect(text(FakeTerminal.made[0].written)).toEqual([ESC_C, '$ make\r\n']));
-		server.responses[0].fail();
-		await vi.waitFor(() => expect(server.responses).toHaveLength(2), { timeout: 3000 });
+		await dropAndRetry(server);
 		server.responses[1].push('$ make\r\nok\r\n');
 		server.responses[1].end();
 		await vi.waitFor(() => expect(text(FakeTerminal.made[0].written)).toEqual([ESC_C, '$ make\r\n', ESC_C, '$ make\r\nok\r\n']));
@@ -159,6 +175,78 @@ describe('a terminal embed (§4.8.6)', () => {
 	});
 });
 
+describe('a terminal embed, closed', () => {
+	it('stops reading its live text and drops its screen on Close, and reads afresh on Show', async () => {
+		const server = serve();
+		const box = show({ kind: 'terminal', embed_id: 'embed_7', url: 'https://chat.example/t/7' });
+		await vi.waitFor(() => expect(server.responses).toHaveLength(1));
+		server.responses[0].push('$ make\r\n');
+		await vi.waitFor(() => expect(text(FakeTerminal.made[0].written)).toEqual([ESC_C, '$ make\r\n']));
+
+		button('Close terminal', box).click();
+		flushSync();
+		await tick();
+		expect(server.signals[0]?.aborted).toBe(true);
+		expect(FakeTerminal.made[0].disposed).toBe(true);
+		expect(box.querySelector('.ap-embed-detail')?.textContent).toBe('Closed');
+		expect(document.activeElement).toBe(button('Show terminal', box));
+
+		// Show: read afresh, from the start of what the server kept.
+		button('Show terminal', box).click();
+		flushSync();
+		await vi.waitFor(() => expect(server.responses).toHaveLength(2));
+		server.responses[1].push('$ make\r\nok\r\n');
+		await vi.waitFor(() => expect(text(FakeTerminal.made.at(-1)!.written)).toEqual([ESC_C, '$ make\r\nok\r\n']));
+		expect(box.querySelector('.ap-embed-livebadge')?.textContent).toBe('Live');
+		expect(document.activeElement).toBe(button('Close terminal', box));
+	});
+
+	it('stays closed after a reload, reading nothing, for the account that closed it, and a guest across connections', async () => {
+		const server = serve();
+		const embed = { kind: 'terminal', embed_id: 'embed_8', url: 'https://chat.example/t/8' } satisfies EmbedRecord;
+		const as = (user_id: string, keptSession = true) => directory.apply({ ...blankSnapshot(), authenticated: true, keptSession, you: { user_id } } as ReturnType<typeof blankSnapshot>, 'https://chat.example', 'wss://chat.example/ws');
+		as('ada');
+		let box = show(embed);
+		button('Close terminal', box).click();
+		unmount(box);
+		closedTerminals.load();
+		box = show(embed);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(box.querySelector('.ap-embed-detail')?.textContent).toBe('Closed');
+		expect(server.urls).toHaveLength(1);
+		// Another account on the same server keeps its own.
+		as('bob');
+		flushSync();
+		expect(box.querySelector('.ap-embed-livebadge')?.textContent).toBe('Live');
+		// A guest's id changes with each connection: its guests' are kept as one.
+		as('guest_1', false);
+		box = show({ ...embed, embed_id: 'embed_10' });
+		button('Close terminal', box).click();
+		as('guest_2', false);
+		flushSync();
+		expect(box.querySelector('.ap-embed-detail')?.textContent).toBe('Closed');
+	});
+
+	it('closed in another tab, stops reading here, and its viewer closes too', async () => {
+		const server = serve();
+		render(TerminalViewerHost);
+		const box = show({ kind: 'terminal', embed_id: 'embed_9', url: 'https://chat.example/t/9' });
+		await vi.waitFor(() => expect(server.responses).toHaveLength(1));
+		button('Expand terminal', box).click();
+		flushSync();
+		await vi.waitFor(() => expect(FakeTerminal.made).toHaveLength(2));
+		const back = vi.spyOn(history, 'back').mockImplementation(() => {});
+		localStorage.setItem('apron.closedTerminals', JSON.stringify(['wss://chat.example/ws\n~guest embed_9']));
+		closedTerminals.storageChanged('apron.closedTerminals');
+		flushSync();
+		await tick();
+		expect(server.signals[0]?.aborted).toBe(true);
+		expect(document.querySelector('[data-testid="terminal-viewer"]')).toBeNull();
+		expect(FakeTerminal.made.every((terminal) => terminal.disposed)).toBe(true);
+		back.mockRestore();
+	});
+});
+
 describe('a terminal embed, expanded (the viewer)', () => {
 	/** The page's one viewer, then the embed. */
 	function showWithViewer(embed: EmbedRecord): HTMLElement {
@@ -198,8 +286,7 @@ describe('a terminal embed, expanded (the viewer)', () => {
 		await vi.waitFor(() => expect(text(full.written).at(-1)).toBe('ok\r\n'));
 		expect(text(FakeTerminal.made[0].written).at(-1)).toBe('ok\r\n');
 		// A reconnect starts both afresh.
-		server.responses[0].fail();
-		await vi.waitFor(() => expect(server.responses).toHaveLength(2), { timeout: 3000 });
+		await dropAndRetry(server);
 		server.responses[1].push('$ make\r\nok\r\ndone\r\n');
 		server.responses[1].end();
 		await vi.waitFor(() => expect(text(full.written).slice(-2)).toEqual([ESC_C, '$ make\r\nok\r\ndone\r\n']));

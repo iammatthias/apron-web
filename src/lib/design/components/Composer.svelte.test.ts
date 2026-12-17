@@ -11,6 +11,13 @@ function render(props: Record<string, unknown>, component: typeof Composer | typ
 }
 
 const send = () => dom.queryByRole<HTMLButtonElement>('button', /^(Send message|Run command)$/)!;
+/** An element's words as a screen reader reads them: what's hidden from it (aria-hidden) left out. */
+function spoken(element: Element): string {
+	const copy = element.cloneNode(true) as Element;
+	for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+	return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /** The Command tag a command draft shows. */
 const commandTag = () => queryByText('Command');
 
@@ -29,6 +36,20 @@ describe('Composer', () => {
 		expect(send().disabled).toBe(true);
 	});
 
+	it('holds Send while a message is on its way, spinning in place of its label, then gives it back', () => {
+		render({ value: 'next', sending: true });
+		const sending = dom.queryByRole<HTMLButtonElement>('button', 'Sending…')!;
+		expect(sending.disabled).toBe(true);
+		expect(sending.classList.contains('ap-composer-sending')).toBe(true);
+		// The label stays, hidden once the spinner shows, so the button keeps its width.
+		expect(sending.querySelector('.ap-composer-send-label')?.textContent).toBe('Send');
+		expect(sending.querySelector('.ap-composer-spin')?.getAttribute('aria-hidden')).toBe('true');
+		dom.unmount();
+		render({ value: 'next' });
+		expect(send().disabled).toBe(false);
+		expect(send().querySelector('.ap-composer-spin')).toBeNull();
+	});
+
 	it('reads a draft starting with one "/" as a command, where the server takes commands', () => {
 		render({ value: '/kick ada', canCommand: true });
 		expect(commandTag()).not.toBeNull();
@@ -41,6 +62,21 @@ describe('Composer', () => {
 		dom.unmount();
 		render({ value: '/kick ada' });
 		expect(commandTag()).toBeNull();
+	});
+
+	it('asks the keyboard not to capitalize or correct a command, on its textarea, only while the Command tag shows', () => {
+		const props = $state({ room: 'Ops', value: '/kick ada', canCommand: true });
+		dom.render(Composer, props);
+		const field = dom.queryByRole<HTMLTextAreaElement>('textbox', 'Command')!;
+		const attributes = () => ['autocapitalize', 'autocorrect', 'spellcheck'].map((name) => field.getAttribute(name));
+		expect(attributes()).toEqual(['none', 'off', 'false']);
+		props.value = '//kick ada';
+		flushSync();
+		expect(commandTag()).toBeNull();
+		expect(attributes()).toEqual([null, null, null]);
+		props.value = '/';
+		flushSync();
+		expect(attributes()).toEqual(['none', 'off', 'false']);
 	});
 
 	it('puts your class on its textarea, beside its own', () => {
@@ -100,7 +136,10 @@ describe('Composer', () => {
 			preview: createRawSnippet((index: () => number) => ({ render: () => `<div class="ap-embed">preview ${index()}</div>` })),
 			onremovepreview
 		});
-		expect(dom.byRole('status', /^Replying to Ada/).textContent).toContain('Replying to Ada: rendered');
+		const quote = dom.byRole('status', /^Replying to/);
+		// Read as a screen reader would, without the face's initials; the sender's face sits in the tab, with their name.
+		expect(spoken(quote)).toBe('Replying to Ada: rendered');
+		expect(quote.querySelector('.ap-avatar')?.textContent).toBe('A');
 		dom.button('Cancel reply').click();
 		expect(oncancelreply).toHaveBeenCalledOnce();
 		expect(document.querySelector('[aria-label="Files to send"]')?.textContent).toBe('tile');
@@ -151,7 +190,7 @@ describe('Composer', () => {
 		expect(form().classList.contains('ap-composer-grown')).toBe(true);
 		dom.unmount();
 		// The field's own word wins over the draft's text, which it then doesn't read on every key.
-		render({ value: 'one line', multiline: true });
+		render({ value: 'one line', facts: { blank: false, multiline: true, command: false, linked: false } });
 		expect(form().classList.contains('ap-composer-grown')).toBe(true);
 		dom.unmount();
 		// Not while recording, nor as the full panel, which lay out their own.
@@ -172,7 +211,7 @@ describe('Composer', () => {
 		});
 		const panel = document.querySelector<HTMLElement>('[data-testid="panel"]')!;
 		expect(panel.querySelector('[role="toolbar"]')).not.toBeNull();
-		expect(panel.querySelector('.ap-composer-reply')?.textContent).toContain('Replying to Ada');
+		expect(spoken(panel.querySelector('.ap-composer-reply')!)).toBe('Replying to Ada: Lunch?');
 		expect(panel.querySelector('[aria-label="Files to send"]')?.textContent).toBe('tile');
 		expect(panel.querySelector('.ap-composer-keys')?.textContent).toBe('CtrlEnter to send');
 		expect(dom.queryByRole('button', 'Expand composer')).toBeNull();
@@ -214,5 +253,27 @@ describe('Composer', () => {
 		props.expanded = false;
 		flushSync();
 		expect(dom.byRole('textbox', 'Message')).toBe(field);
+	});
+
+	it('offers Embed as attachment beside Attach in the full panel, and in the compact one with Expand, not with an empty draft', () => {
+		const onattachdraft = vi.fn();
+		const props = $state<{ value: string; canUpload: boolean; onfiles: () => void; onattachdraft: () => void; expanded: boolean; onexpand?: () => void }>({ value: '# Plan', canUpload: true, onfiles: vi.fn(), onattachdraft, expanded: false });
+		dom.render(Composer, props);
+		flushSync();
+		const embed = () => document.querySelector<HTMLButtonElement>('button[aria-label="Embed as attachment"]');
+		// Compact, without Expand (one line): not offered.
+		expect(embed()).toBeNull();
+		props.onexpand = vi.fn();
+		flushSync();
+		expect(embed()).not.toBeNull();
+		props.onexpand = undefined;
+		props.expanded = true;
+		flushSync();
+		expect([embed()?.title, embed()?.closest('.ap-composer-tools-start') !== null, embed()?.disabled]).toEqual(['Embed as attachment', true, false]);
+		embed()!.click();
+		expect(onattachdraft).toHaveBeenCalledOnce();
+		props.value = '  ';
+		flushSync();
+		expect(embed()?.disabled).toBe(true);
 	});
 });

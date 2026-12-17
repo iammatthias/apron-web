@@ -10,6 +10,8 @@ import { DEVICES, expect, test, type Preview } from './fixtures';
 
 /** How long a way back says nothing (`RECONNECT_QUIET_MS`, `$lib/ui/session.svelte`). */
 const QUIET_MS = 1_500;
+/** How long a way back goes before it has stalled (`RECONNECT_STALL_MS`, `$lib/ui/session.svelte`). */
+const STALL_MS = 10_000;
 /** How long the timeline's pill waits before it shows, once there is something to show (`SHOW_AFTER_MS`, `$lib/ui/settle-flag`). */
 const PILL_AFTER_MS = 400;
 
@@ -92,13 +94,14 @@ async function openWithStatus(preview: Preview): Promise<void> {
 /** What a quiet reconnect must not take away or put up: the session's controls, and any banner or pill. */
 async function expectUndisturbed(preview: Preview): Promise<void> {
 	const { page } = preview;
-	await expect(page.locator('.ap-shell-banner')).toHaveCount(0);
+	await expect(page.locator('.ap-shell-banner, .ap-connection-pill')).toHaveCount(0);
 	await expect(page.locator('.ap-tlstatus')).toHaveCount(0);
 	await expect(page.locator('.ap-memberlist-sectionhead').first()).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Create room' })).toBeVisible();
 	await expect(preview.composer()).not.toHaveAttribute('contenteditable', 'false');
-	// Nothing said to a screen reader either: neither a stale "Connected" nor "Reconnecting…".
+	// Nothing said to a screen reader either: neither a stale "Connected" nor "Reconnecting…"; nor in the account bar.
 	await expect(page.getByTestId('connection-status')).toHaveText('');
+	await expect(page.locator('.ap-profile-sub-away')).toHaveCount(0);
 }
 
 test('a connection dropped while the tab is hidden says nothing, there or once it is shown', async ({ preview, page }) => {
@@ -134,9 +137,9 @@ test('a short drop while the tab shows keeps the page as it was, and what is typ
 	await drop(preview);
 	await expect(ownDot(preview, 'unknown')).toBeVisible();
 	await expectUndisturbed(preview);
-	// Typing goes on through it; sending waits for the connection.
+	// Typing goes on through it; what is sent meanwhile waits above the composer for the connection (offline.spec.ts).
 	await page.keyboard.type(' a bit');
-	await expect(page.getByTestId('send-button')).toBeDisabled();
+	await expect(page.getByTestId('send-button')).toBeEnabled();
 	await page.clock.runFor(QUIET_MS - 1);
 	await expectUndisturbed(preview);
 	await page.clock.resume();
@@ -157,16 +160,50 @@ test('a way back that takes longer says so after its first moments, then goes qu
 	// Nothing up to the quiet moment's last instant.
 	await page.clock.runFor(QUIET_MS - 1);
 	await expectUndisturbed(preview);
-	// Then it is said, and the pill follows once it has stayed so a moment, as any of the timeline's pills does.
+	// Then it is said, in the account bar only: nothing can be checked for yet, so the timeline's foot says nothing.
 	await page.clock.runFor(1);
 	await expect(page.getByTestId('connection-status')).toHaveText('Reconnecting…');
-	await page.clock.runFor(PILL_AFTER_MS - 1);
+	await expect(page.locator('.ap-profile-sub-away')).toHaveText('Reconnecting…');
+	// On offline's ground, as long as it says so.
+	await expect(page.locator('.ap-profile-away')).toHaveCount(1);
+	await page.clock.runFor(PILL_AFTER_MS);
 	await expect(page.locator('.ap-tlstatus')).toHaveCount(0);
-	await page.clock.runFor(1);
-	await expect(page.locator('.ap-tlstatus-pill')).toContainText('Reconnecting');
-	await expect(page.locator('.ap-shell-banner')).toHaveCount(0);
+	await expect(page.locator('.ap-shell-banner, .ap-connection-pill')).toHaveCount(0);
 	await page.clock.resume();
 	await release(preview);
 	await expect(page.locator('.ap-tlstatus')).toHaveCount(0);
 	await expect(ownDot(preview, 'online')).toBeVisible();
+	await expect(page.locator('.ap-profile-away')).toHaveCount(0);
+});
+
+test('a way back that stalls keeps the composer, the keyboard in it, and what is typed meanwhile', async ({ preview, page }) => {
+	await openWithStatus(preview);
+	await preview.composer().click();
+	await page.keyboard.type('Writing at');
+	await stopClock(preview);
+	await hold(preview);
+	await drop(preview);
+	// Well past the quiet moments and the stall, which each try meanwhile counts afresh: the way back says so.
+	await page.clock.runFor(STALL_MS * 1.5);
+	await expect(page.getByTestId('connection-status')).toHaveText('Still trying to reconnect…');
+	// Once, on the room's header with Try Again; the account bar keeps to its one word, and the timeline's foot to none.
+	await expect(page.locator('.ap-connection-pill').getByRole('button', { name: 'Try Again' })).toBeVisible();
+	await expect(page.locator('.ap-profile-sub-away')).toHaveText('Reconnecting…');
+	await expect(page.locator('.ap-tlstatus')).toHaveCount(0);
+	// Nothing else changes with it, as offline: the controls stay, and the member list shows everyone offline.
+	await expect(page.getByRole('button', { name: 'Create room' })).toBeVisible();
+	await expect(page.locator('.ap-memberlist-sectionhead')).toHaveText([/^Offline/]);
+	// The field takes typing all the while, the keyboard never leaving it; what is sent waits for the connection.
+	await expect(preview.composer()).not.toHaveAttribute('contenteditable', 'false');
+	await expect(preview.composer()).toBeFocused();
+	await page.keyboard.type(' length');
+	await expect(preview.composer()).toHaveText('Writing at length');
+	await expect(page.getByTestId('send-button')).toBeEnabled();
+	await page.clock.resume();
+	await release(preview);
+	await expect(page.getByTestId('connection-status')).toHaveText('Connected');
+	await expect(page.getByTestId('send-button')).toBeEnabled();
+	await expect(preview.composer()).toBeFocused();
+	await page.keyboard.type('.');
+	await expect(preview.composer()).toHaveText('Writing at length.');
 });

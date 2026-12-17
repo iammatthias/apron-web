@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
 	import type { ClassValue } from 'svelte/elements';
+	import { composing } from './compose';
 	import BellOff from '@lucide/svelte/icons/bell-off';
 	import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
 	import Hash from '@lucide/svelte/icons/hash';
@@ -128,6 +129,8 @@
 	}
 
 	function keydown(event: KeyboardEvent): void {
+		// Enter or an arrow that an input method is using confirms or picks its text, not a result.
+		if (composing(event)) return;
 		if (onfieldkey?.(event, results[active]?.id)) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			if (!results.length) return;
@@ -168,7 +171,7 @@
 			<input
 				id="{uid}-query" class="ap-field ap-search-input" type="search" bind:this={input} bind:value={query} onkeydown={keydown} oninput={moved} onkeyup={moved} onclick={moved} onselect={moved}
 				role="combobox" aria-autocomplete="list" aria-expanded={suggesting !== undefined || results.length > 0} aria-controls={suggesting?.list ?? listId} aria-activedescendant={suggesting ? suggesting.option : results.length ? `${listId}-${active}` : undefined}
-				{placeholder} autocomplete="off" spellcheck="false" dir="auto"
+				{placeholder} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" dir="auto"
 			/>
 			{#if suggestions}{@render suggestions()}{/if}
 		</div>
@@ -188,7 +191,7 @@
 				>
 					<span class="ap-search-kind">{#if result.faces?.length}<Faces people={result.faces} size="sm" />{:else if result.thread}<CornerDownRight size={16} role="img" aria-label="Thread" />{:else}<Hash size={16} role="img" aria-label="Room" />{/if}</span>
 					<span class="ap-search-main">
-						<span class="ap-search-title"><bdi>{#each result.parts as part, p (p)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</bdi>{#if result.private && !result.faces?.length}<Lock class="ap-lock" role="img" aria-label="Private" />{/if}</span>
+						<span class="ap-search-title"><bdi>{#each result.parts as part, p (p)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</bdi>{#if result.private && !result.faces?.length}<span class="ap-lock" role="img" aria-label="Private room" title="Private room"><Lock class="ap-inline-icon" aria-hidden="true" /></span>{/if}</span>
 						{#if detail}<span class="ap-search-detail" dir="auto">{detail}</span>{/if}
 					</span>
 					{#if result.muted}<BellOff class="ap-muted" role="img" aria-label="Muted" />{/if}

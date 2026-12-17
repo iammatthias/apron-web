@@ -38,7 +38,7 @@ describe('ThreadList', () => {
 			{ ...joined('roadmap', 'Roadmap'), description: 'Ship threads, then search' }
 		] });
 		const lines = (id: string) => [...one(`button[data-thread="${id}"]`)!.querySelectorAll('.ap-tline')]
-			.map((line) => [line.querySelector('svg')?.getAttribute('aria-label'), line.textContent]);
+			.map((line) => [line.querySelector('[role="img"]')?.getAttribute('aria-label'), line.textContent]);
 		expect(lines('deploy')).toEqual([['Description', 'What to check: flags, rollback'], ['Latest message', 'Grace Flags are flipped']]);
 		expect(lines('cert')).toEqual([['Latest message', 'Grace Flags are flipped']]);
 		expect(lines('roadmap')).toEqual([['Description', 'Ship threads, then search']]);
@@ -107,7 +107,7 @@ describe('ThreadList', () => {
 		render({ others: [offsite, listed('logo', 'Logo')] });
 		const row = (id: string) => one(`button[data-other-thread="${id}"]`)!;
 		expect(row('offsite').querySelector('[data-testid="other-thread-description"]')?.textContent).toBe('Dates, venue, and travel');
-		expect(row('offsite').querySelector('[data-testid="other-thread-description"] svg')?.getAttribute('aria-label')).toBe('Description');
+		expect(row('offsite').querySelector('[data-testid="other-thread-description"] [role="img"]')?.getAttribute('aria-label')).toBe('Description');
 		expect(row('offsite').querySelector('[data-testid="other-thread-ago"]')?.textContent).toBe('2h');
 		expect(row('offsite').querySelector('time')?.getAttribute('datetime')).toBe(new Date(Number(offsite.latestLogId)).toISOString());
 		// Nothing listed, nothing shown.
@@ -318,5 +318,22 @@ describe('ThreadList', () => {
 			flushSync();
 			expect(up()).toEqual(['A', 'B', 'C', 'D', 'E', 'Retro']);
 		});
+	});
+
+	it('marks each thread shared or hosted as its own record says (ext:remote), not as its room is', async () => {
+		const { directory } = await import('$lib/ui/directory.svelte');
+		const { blankSnapshot } = await import('$lib/ui/session.svelte');
+		directory.apply({ ...blankSnapshot(), authenticated: true, server: { apron: 11, auth: ['guest'], capabilities: ['ext:remote'] } }, undefined);
+		const shared = (id: string) => one(`button[data-thread="${id}"], button[data-other-thread="${id}"]`)?.querySelector('.ap-shared')?.getAttribute('aria-label');
+		// Joined threads: each entry's words (`ThreadEntry.federation`), by its own record; one without (a private thread) has no globe.
+		const hosted = { text: 'Shared remote · hosted by a.example', title: 'This room lives on a.example', remote: true };
+		render({ threads: [{ ...joined('deploy', 'Deploy'), federation: hosted }, joined('cert', 'Expired cert')] });
+		expect(['deploy', 'cert', 'offsite'].map(shared)).toEqual(['Shared remote · hosted by a.example', undefined, undefined]);
+		dom.unmount();
+		// Other threads: their listings' records.
+		const own = { ...listed('offsite', 'Offsite'), record: { room_id: 'offsite', title: 'Offsite', parent_room_id: 'general', ext: { remote: { links: ['wss://b.example/ws'] } } } } as RoomListing;
+		render({ others: [own, listed('logo', 'Logo')] });
+		expect(['deploy', 'offsite', 'logo'].map(shared)).toEqual([undefined, 'Shared host · with b.example', undefined]);
+		directory.forget();
 	});
 });

@@ -36,6 +36,11 @@ export function eventTime(event: MessageRecord): string {
 	return idTime(event.message_id);
 }
 
+/** The local time of day of `millis` (epoch milliseconds), as messages show theirs. */
+export function clockTime(millis: number): string {
+	return timeFormat.format(millis);
+}
+
 /** The local time of day a log ID falls at, or empty when it carries no time. */
 export function idTime(id: string): string {
 	const millis = idMillis(id);
@@ -149,14 +154,13 @@ function sameDay(a: Date, b: Date): boolean {
 /**
  * A follower in a group: same sender as the previous message, within the
  * window. A reply never is: its quote sits above the sender's name, its spine
- * leading into their avatar.
+ * leading into their avatar. `at` and `previousAt`: their times, where their
+ * ids carry none (a message not sent yet, as it will be).
  */
-export function isGrouped(previous: MessageRecord | undefined, event: MessageRecord): boolean {
+export function isGrouped(previous: MessageRecord | undefined, event: MessageRecord, at = eventMillis(event), previousAt = previous && eventMillis(previous)): boolean {
 	if (event.reply_to && !event.deleted) return false;
 	if (!previous || !previous.from?.user_id || previous.from.user_id !== event.from?.user_id) return false;
-	const before = eventMillis(previous);
-	const after = eventMillis(event);
-	return before !== undefined && after !== undefined && after - before < GROUP_WINDOW_MS;
+	return previousAt !== undefined && at !== undefined && at - previousAt < GROUP_WINDOW_MS;
 }
 
 

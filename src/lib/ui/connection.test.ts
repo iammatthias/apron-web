@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capabilitiesOf, type ClientSnapshot } from '$lib/protocol/client';
-import { addError, connectionStateOf, offeredSchemes, retryUntil, schemeUse, serverLabel, statusLabel, wayBackNudge, wayBackWords } from './connection';
+import { addError, connectionStateOf, offeredSchemes, retryUntil, schemeUse, serverLabel, statusLabel, wayBackNudge } from './connection';
 import { retryAfterLabel } from '$lib/words';
 
 const snapshot = (fields: Partial<ClientSnapshot>): ClientSnapshot => ({
@@ -30,6 +30,9 @@ describe('connection state', () => {
 		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1 }), true)).toBe('Still trying to reconnect…');
 		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1, error: 'WebSocket connection error' }), false)).toBe('Reconnecting…');
 		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1, error: 'Refused' }), true)).toBe('Still disconnected: Refused');
+		// Signed out: without the reason where Sign in takes them back, with it where it can't.
+		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1, held: true, signInNeeded: 'email', error: 'Your session ended' }), false)).toBe('Signed out');
+		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1, held: true, error: 'Sign in another way from the connect screen.' }), false)).toBe('Signed out: Sign in another way from the connect screen.');
 		expect(statusLabel(snapshot({ status: 'reconnecting', disconnectedAt: 1, retryAfterMs: 90_000 }), false)).toBe('Connection limited. Retrying in 2m…');
 		// Counting down from when the wait ends, which the snapshot's time left gives as it arrives.
 		const limited = snapshot({ status: 'reconnecting', disconnectedAt: 1, retryAfterMs: 90_000 });
@@ -75,23 +78,20 @@ describe('sign-in and sign-up schemes (server.signup)', () => {
 });
 
 describe('ways back into an account', () => {
-	it('nudges a token-only account, and one made with a scheme that only signs up, naming the ways back in words', () => {
+	it('nudges a token-only account, and one made with a scheme that only signs up', () => {
 		expect(wayBackNudge({ auth: ['webauthn', 'email', 'token'] }, ['token'])).toEqual(['webauthn', 'email']);
 		expect(wayBackNudge({ auth: ['webauthn'] }, ['email'])).toEqual(['webauthn']);
 		expect(wayBackNudge({ auth: ['webauthn', 'token'] }, ['token', 'webauthn'])).toBeUndefined();
 		expect(wayBackNudge({ auth: ['email'] }, ['email'])).toBeUndefined();
 		expect(wayBackNudge({ auth: ['external', 'token'] }, ['token'])).toEqual(['external']);
 		expect(wayBackNudge({ auth: ['email', 'external'] }, ['external'])).toBeUndefined();
-		// `link`: an email or an external sign-in, not known which; either one the server signs in with counts.
-		expect(wayBackNudge({ auth: ['webauthn', 'external'] }, ['link'])).toBeUndefined();
+		// `link`: an email link, kept from before links could only be email ones.
+		expect(wayBackNudge({ auth: ['webauthn', 'email'] }, ['link'])).toBeUndefined();
+		expect(wayBackNudge({ auth: ['webauthn', 'external'] }, ['link'])).toEqual(['webauthn', 'external']);
 		expect(wayBackNudge({ auth: ['webauthn'] }, ['link'])).toEqual(['webauthn']);
 		// Nothing to suggest, or nothing known.
 		expect(wayBackNudge({ auth: ['token'] }, ['token'])).toBeUndefined();
 		expect(wayBackNudge({ auth: ['webauthn'] }, undefined)).toBeUndefined();
-		// In words.
-		expect(wayBackWords(['webauthn', 'email'])).toBe('a passkey or an email');
-		expect(wayBackWords(['webauthn', 'email', 'external'])).toBe('a passkey, an email or an external sign-in');
-		expect(wayBackWords(['external'])).toBe('an external sign-in');
 	});
 
 	it('words a refused addition', () => {
@@ -99,5 +99,8 @@ describe('ways back into an account', () => {
 		expect(addError(Object.assign(new Error('denied'), { code: -32001 }), 'external')).toMatch(/belong to another account/);
 		expect(addError(new Error('Rate limited'))).toBe('Rate limited');
 		expect(addError(Object.assign(new Error('denied'), { code: -32001 }), 'link')).toMatch(/for signing in rather than adding/);
+		// A code refused off the connection that asked for it says so after the usual words.
+		const hint = 'On some servers a code works only in the window that asked for it: use the link in the email, or send a new code.';
+		expect(addError(Object.assign(new Error('denied'), { code: -32001, hint }))).toBe(`That code was refused: it may be wrong or expired, or the address may belong to another account. Ask for a new code, or sign in with that address instead. ${hint}`);
 	});
 });

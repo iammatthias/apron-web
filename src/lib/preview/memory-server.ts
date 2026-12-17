@@ -106,6 +106,11 @@ export interface PreviewKnobs {
 	/** Answers each `history` request after this long, as a slow server does, so what shows while history loads can be seen. */
 
 	historyDelayMs?: number;
+	/**
+	 * Holds each request adding someone else to a room (`room_join` with a `user_id`) until `releaseJoins`, so a test
+	 * can act while one is under way however long its own steps take, rather than racing a delay.
+	 */
+	holdJoins?: boolean;
 	/** That many more messages at the end of a room's history, by `room_id`, e.g. enough for older pages to load reading back. */
 	filler?: Record<string, number>;
 	/** That many more joined rooms, `room-1`…, each with a message, as a busy account has, for perf at scale (`qa perf`). */
@@ -116,11 +121,28 @@ export interface PreviewKnobs {
 	server?: JsonObject;
 	/** Fields of the seeded people to add or replace, by `user_id`, e.g. a `name` or `roles`, before anything is seeded. */
 	people?: Record<string, JsonObject>;
-	/** The `title` and `description` of seeded rooms and threads, by `room_id`, in place of the demo's. */
-	rooms?: Record<string, { title?: string; description?: string }>;
+	/** The `title`, `description` and `ext` of seeded rooms and threads, by `room_id`, in place of the demo's, e.g. `ext.remote` (`ext:remote`). */
+	rooms?: Record<string, { title?: string; description?: string; ext?: JsonObject }>;
 	/** `off`: `/embed-terminal` and `/embed-append` wait for a `PUT` (`fetchLive`, or `liveWrite`) rather than playing their demo. */
 	liveDemo?: 'off';
+	/**
+	 * The `commands` of an `ext:command_list` result, in place of the preview's own (`PREVIEW_COMMANDS`): it answers
+	 * the request only while `capabilities` lists the extension. `null` refuses it, as a server that can't list them.
+	 */
+	commands?: JsonObject[] | null;
+	/**
+	 * The most bytes the image of an `/avatar` takes (with `embed:upload`): a larger write is refused with a 413, as a
+	 * server refuses one past a limit that it doesn't state (`ext.media.avatar`). Without it, any size is taken.
+	 */
+	avatarMaxBytes?: number;
 }
+
+/** The commands the preview takes (`command`), as `ext:command_list` lists them: what its `/help` lists. */
+const PREVIEW_COMMANDS: JsonObject[] = [
+	{ name: 'help', description: 'List the commands that you can use' },
+	{ name: 'embed-terminal', description: 'Get a terminal to stream a program’s output into this room (80×40)', hint: '[<title>]', uses: ['room_id', 'reply_to'] },
+	{ name: 'embed-append', description: 'Post a message whose text streams in after the Markdown you give', hint: '[<markdown>]', uses: ['room_id', 'reply_to'] }
+];
 
 /**
  * The `rich` seed, for layout and contract checks: people whose names and roles push the message header and
@@ -177,6 +199,22 @@ function mergedExt(kept: JsonObject | undefined, write: unknown): JsonObject | u
 }
 
 /** A single, page-lifetime demo server. It owns no network connection or persistent storage. */
+
+/** A stored message's embeds. */
+function storedEmbeds(message: JsonObject | undefined): JsonObject[] {
+	return isJsonObject(message?.body) && Array.isArray(message.body.embeds) ? message.body.embeds.filter(isJsonObject) : [];
+}
+
+/**
+ * `body` with each of its embeds of `kinds` as `each` makes it, given the one stored as it (sent back by `embed_id`)
+ * if any: the server's own fields are its to give (§4.8.2). The rest as given.
+ */
+function serverEmbeds(body: JsonObject, previous: JsonObject | undefined, kinds: readonly string[], each: (embed: JsonObject, stored: JsonObject | undefined) => JsonObject): JsonObject {
+	const embeds = Array.isArray(body.embeds) ? body.embeds : [];
+	if (!embeds.length) return body;
+	const before = storedEmbeds(previous);
+	return { ...body, embeds: embeds.map((embed) => (isJsonObject(embed) && typeof embed.kind === 'string' && kinds.includes(embed.kind) ? each(embed, typeof embed.embed_id === 'string' ? before.find((entry) => entry.embed_id === embed.embed_id) : undefined) : embed)) };
+}
 export class MemoryProtocolServer {
 	private sockets = new Set<MemorySocket>();
 	private rooms = new Map<string, PreviewRoom>();
@@ -196,6 +234,11 @@ export class MemoryProtocolServer {
 	/** Live text (§4.8.3), by `embed_id`. */
 	private lives = new Map<string, LiveWrite>();
 	private liveSerial = 1;
+	/** Uploads waiting for their `PUT` (§4.8.3), by write token: each written once. */
+	private uploadWrites = new Map<string, { embed_id: string; message_id?: string; avatar?: boolean }>();
+	private uploadSerial = 1;
+	/** Adding others held by `holdJoins`, each to answer once released. */
+	private heldJoins: Array<() => void> = [];
 
 	constructor(knobs: PreviewKnobs = {}) {
 		this.knobs = knobs;
@@ -287,6 +330,7 @@ export class MemoryProtocolServer {
 			if (!room) continue;
 			if (fields.title !== undefined) room.title = fields.title;
 			if (fields.description !== undefined) room.description = fields.description;
+			if (fields.ext !== undefined) room.ext = structuredClone(fields.ext);
 		}
 	}
 
@@ -385,6 +429,18 @@ export class MemoryProtocolServer {
 	}
 
 	/**
+	 * Someone else (not you) changes a room's or thread's description (`room_set`), as if they saved it now: the room's
+	 * members get its new record live. An empty one clears it.
+	 */
+	describe(roomId: string, description: string): void {
+		const room = this.rooms.get(roomId);
+		if (!room) return;
+		room.description = description || undefined;
+		this.nextLog(room);
+		this.broadcast({ method: 'room_update', params: { updated: [this.roomRecord(room)] } }, room);
+	}
+
+	/**
 	 * A message from someone else (not you), as if they sent it now: stored, and delivered live to the room's
 	 * members. `body` is the text, or the whole body. Returns its `message_id`.
 	 */
@@ -398,6 +454,41 @@ export class MemoryProtocolServer {
 		room.messages.push(record);
 		this.broadcast({ method: 'message', params: record }, room);
 		return id;
+	}
+
+	/**
+	 * Lets the oldest `count` messages of a room go, as a server's retention does: its history starts after them now
+	 * (`history_log_id`), which its members hear in a `room_update`.
+	 */
+	forget(roomId: string, count: number): void {
+		const room = this.rooms.get(roomId);
+		if (!room) return;
+		room.messages.splice(0, count);
+		this.broadcast({ method: 'room_update', params: { updated: [this.roomRecord(room)] } }, room);
+	}
+
+	/** Its sender saves a message again with a new body (§4.4), as if they did it now: a new snapshot, delivered live. */
+	edit(messageId: string, body: string | JsonObject): void {
+		const found = this.findMessage(messageId);
+		if (!found) throw new Error(`Unknown message: ${messageId}`);
+		const fields: JsonObject = { body: typeof body === 'string' ? { text: body, format: 'markdown' } : body };
+		// The sender's save drops `edited_by` (ext:editors): the text is theirs again.
+		const ext = found.message.ext;
+		if (isJsonObject(ext) && isJsonObject(ext.editors) && 'edited_by' in ext.editors) {
+			const { edited_by: _dropped, ...editors } = ext.editors;
+			fields.ext = { ...ext, editors };
+		}
+		this.republish(found.room, found.message, fields);
+	}
+
+	/** How many requests adding others `holdJoins` holds now. */
+	get heldJoinCount(): number {
+		return this.heldJoins.length;
+	}
+
+	/** Answers the adding of others `holdJoins` has held, in the order they came. */
+	releaseJoins(): void {
+		for (const join of this.heldJoins.splice(0)) join();
 	}
 
 	/** Someone else sets their complete reaction set on a message (§4.7), as if they did it now: stored as sent, and broadcast. */
@@ -516,7 +607,8 @@ export class MemoryProtocolServer {
 	fetchLive: LiveFetch = async (url, init) => {
 		const path = url.startsWith(`${PREVIEW_ORIGIN}/`) ? url.slice(PREVIEW_ORIGIN.length) : '';
 		const method = (init.method ?? 'GET').toUpperCase();
-		const [, area, token] = /^\/(live|write)\/([^/?#]+)$/.exec(path) ?? [];
+		const [, area, token] = /^\/(live|write|upload)\/([^/?#]+)$/.exec(path) ?? [];
+		if (area === 'upload') return method === 'PUT' ? this.receiveUpload(token, init.body) : new Response('Not found', { status: 404 });
 		const live = [...this.lives.values()].find((candidate) => (area === 'live' ? candidate.read : candidate.write) === token);
 		if (!live) return new Response('Not found', { status: 404 });
 		if (area === 'write' && method === 'PUT') return this.receiveWrite(live, init.body);
@@ -562,6 +654,65 @@ export class MemoryProtocolServer {
 		return new Response(null, { status: 204 });
 	}
 
+	/**
+	 * A `PUT` to an upload's write URL: the message is published again with the file's `url`, and an image's `og.image`
+	 * as a data URL (the preview has no file server). Used once: a second is a 404.
+	 */
+	private async receiveUpload(token: string, body: RequestInit['body']): Promise<Response> {
+		const write = this.uploadWrites.get(token);
+		if (!write) return new Response('Not found', { status: 404 });
+		this.uploadWrites.delete(token);
+		const blob = await new Response(body ?? null).blob();
+		const bytes = new Uint8Array(await blob.arrayBuffer());
+		const limit = this.knobs.avatarMaxBytes;
+		if (write.avatar && limit !== undefined && bytes.byteLength > limit) return new Response(`This upload is limited to ${limit} bytes`, { status: 413, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+		let binary = '';
+		for (const byte of bytes) binary += String.fromCharCode(byte);
+		if (write.avatar) {
+			// `/avatar` (§4.8.7): the finished write becomes your avatar, and everyone hears of it.
+			const me = this.people.preview_guest;
+			me.avatar = `data:${blob.type || 'image/png'};base64,${btoa(binary)}`;
+			for (const peer of this.sockets) peer.deliver({ method: 'user', params: { you: { user_id: me.user_id, avatar: me.avatar } } });
+			return new Response(null, { status: 204 });
+		}
+		const og = blob.type.startsWith('image/') ? { image: { url: `data:${blob.type};base64,${btoa(binary)}`, type: blob.type } } : { type: blob.type || 'application/octet-stream' };
+		const done = this.changeEmbed(write.message_id, write.embed_id, (embed) => ({ ...embed, url: `${PREVIEW_ORIGIN}/files/${encodeURIComponent(typeof embed.title === 'string' ? embed.title : 'file')}`, og }));
+		return done ? new Response(null, { status: 201 }) : new Response('Gone', { status: 410 });
+	}
+
+	/**
+	 * A message request's uploads (§4.8.4): new ones get an `embed_id`, listed with their write URLs for the result;
+	 * kept ones (sent back by `embed_id`) get their `url` and `og` back from the records; one a save leaves out goes.
+	 */
+	private uploadEmbeds(body: JsonObject, previous: JsonObject | undefined): { body: JsonObject; results: JsonObject[]; created: string[] } {
+		const results: JsonObject[] = [];
+		const created: string[] = [];
+		const next = serverEmbeds(body, previous, ['upload'], (embed, stored) => {
+			const { url: _url, og: _og, ...given } = embed;
+			if (stored) return { ...given, ...(stored.url !== undefined ? { url: stored.url } : {}), ...(stored.og !== undefined ? { og: stored.og } : {}) };
+			const serial = this.uploadSerial++;
+			const embedId = `preview-upload-${serial}`;
+			const token = `${serial}${Math.random().toString(36).slice(2, 10)}`;
+			this.uploadWrites.set(token, { embed_id: embedId });
+			created.push(token);
+			results.push({ embed_id: embedId, kind: 'upload', write_url: `${PREVIEW_ORIGIN}/upload/${token}` });
+			return { ...given, embed_id: embedId };
+		});
+		return { body: next, results, created };
+	}
+
+	/** Changes embed `embedId` of message `messageId`, if both are still there, republishing it: whether it did. */
+	private changeEmbed(messageId: string | undefined, embedId: string, change: (embed: JsonObject) => JsonObject): boolean {
+		const found = messageId ? this.findMessage(messageId) : undefined;
+		const body = found && isJsonObject(found.message.body) ? (structuredClone(found.message.body) as JsonObject) : undefined;
+		const embeds = body && Array.isArray(body.embeds) ? body.embeds.filter(isJsonObject) : [];
+		const at = embeds.findIndex((embed) => embed.embed_id === embedId);
+		if (!found || !body || at === -1) return false;
+		embeds[at] = change(embeds[at]);
+		this.republish(found.room, found.message, { body: { ...body, embeds } });
+		return true;
+	}
+
 	private newLive(kind: 'append' | 'terminal', title?: string): LiveWrite {
 		const serial = this.liveSerial++;
 		const token = () => `${serial}${Math.random().toString(36).slice(2, 10)}`;
@@ -590,13 +741,7 @@ export class MemoryProtocolServer {
 		for (const timer of live.timers.splice(0)) clearTimeout(timer);
 		const command = live.command;
 		if (!command) {
-			const found = live.message_id ? this.findMessage(live.message_id) : undefined;
-			const body = found && isJsonObject(found.message.body) ? (structuredClone(found.message.body) as JsonObject) : undefined;
-			const embeds = body && Array.isArray(body.embeds) ? body.embeds.filter(isJsonObject) : [];
-			const at = embeds.findIndex((embed) => embed.embed_id === live.embed_id);
-			if (!found || !body || at === -1) return;
-			embeds[at] = { ...embeds[at], ...this.liveEmbed(live) };
-			this.republish(found.room, found.message, { body: { ...body, embeds } });
+			this.changeEmbed(live.message_id, live.embed_id, (embed) => ({ ...embed, ...this.liveEmbed(live) }));
 			return;
 		}
 		const room = this.rooms.get(command.room);
@@ -635,30 +780,25 @@ export class MemoryProtocolServer {
 	private liveEmbeds(body: JsonObject, previous: JsonObject | undefined): { body: JsonObject; results: JsonObject[]; created: LiveWrite[] } | string {
 		const embeds = Array.isArray(body.embeds) ? body.embeds : [];
 		if (embeds.filter((embed) => isJsonObject(embed) && embed.kind === 'append').length > 1) return 'A message has at most one append embed';
-		const before = isJsonObject(previous?.body) && Array.isArray(previous.body.embeds) ? previous.body.embeds.filter(isJsonObject) : [];
 		const results: JsonObject[] = [];
 		const created: LiveWrite[] = [];
-		const kept = new Set<string>();
-		const next = embeds.map((embed) => {
-			if (!isJsonObject(embed) || (embed.kind !== 'terminal' && embed.kind !== 'append')) return embed;
-			const id = typeof embed.embed_id === 'string' ? embed.embed_id : undefined;
-			const stored = id ? before.find((entry) => entry.embed_id === id) : undefined;
+		const kept = new Set<unknown>();
+		const next = serverEmbeds(body, previous, ['terminal', 'append'], (embed, stored) => {
 			if (stored) {
-				kept.add(id!);
+				kept.add(stored.embed_id);
 				const { url: _url, output: _output, ...given } = embed;
 				return { ...given, ...(stored.url !== undefined ? { url: stored.url } : {}), ...(stored.output !== undefined ? { output: stored.output } : {}) };
 			}
-			const live = this.newLive(embed.kind, typeof embed.title === 'string' && embed.title ? embed.title : undefined);
+			const live = this.newLive(embed.kind as LiveWrite['kind'], typeof embed.title === 'string' && embed.title ? embed.title : undefined);
 			created.push(live);
 			results.push(this.liveResult(live));
 			return this.liveEmbed(live, false);
 		});
-		for (const entry of before) {
-			const id = typeof entry.embed_id === 'string' ? entry.embed_id : undefined;
-			const live = id ? this.lives.get(id) : undefined;
-			if (live && !kept.has(id!) && live.state !== 'ended') this.stopLive(live);
+		for (const entry of storedEmbeds(previous)) {
+			const live = typeof entry.embed_id === 'string' ? this.lives.get(entry.embed_id) : undefined;
+			if (live && !kept.has(live.embed_id) && live.state !== 'ended') this.stopLive(live);
 		}
-		return { body: next.length ? { ...body, embeds: next } : body, results, created };
+		return { body: next, results, created };
 	}
 
 	factory: WebSocketFactory = (url) => this.createSocket(url);
@@ -678,7 +818,7 @@ export class MemoryProtocolServer {
 			// A test's fields replace the demo's, `ext` key by key.
 			const extra = structuredClone(this.knobs.server ?? {});
 			const ext = { settings: PREVIEW_SETTINGS, ...(isJsonObject(extra.ext) ? extra.ext : {}) };
-			socket.deliver({ method: 'server', params: { apron: 10, agent: 'apron-preview', auth: ['guest'], ping: 60, capabilities, ...statuses, ...extra, ext } });
+			socket.deliver({ method: 'server', params: { apron: 11, agent: 'apron-preview', auth: ['guest'], ping: 60, capabilities, ...statuses, ...extra, ext } });
 		},
 		received: (socket, frame) => this.receive(socket, frame),
 		closed: (socket) => this.sockets.delete(socket)
@@ -717,11 +857,19 @@ export class MemoryProtocolServer {
 				case 'message': this.message(socket, params, reply, fail); return;
 				case 'reactions': this.react(socket, params, reply, fail); return;
 				case 'room_set': this.setRoom(socket, params, reply, fail); return;
-				case 'room_join': this.joinRoom(socket, params, reply, fail); return;
+				case 'room_join':
+					if (this.knobs.holdJoins && typeof params.user_id === 'string') this.heldJoins.push(() => this.joinRoom(socket, params, reply, fail));
+					else this.joinRoom(socket, params, reply, fail);
+					return;
 				case 'room_leave': this.leaveRoom(socket, params, reply, fail); return;
 				case 'me': this.updateMe(socket, params, reply); return;
 				case 'activity': this.activity(socket, params); return;
 				case 'command': this.command(socket, params, reply, fail); return;
+				case 'ext:command_list':
+					if (!this.knobs.capabilities?.includes('ext:command_list')) fail(`Unsupported preview method: ${frame.method}`, -32601);
+					else if (this.knobs.commands === null) fail('The commands can’t be listed now', -32000);
+					else reply({ commands: structuredClone(this.knobs.commands ?? PREVIEW_COMMANDS) });
+					return;
 				// `idle` and mutes (§4.5), for a server given the `status` capability: taken, and kept nowhere. A mute
 				// comes back as a `status` before the result, as a server tells each connection of the user.
 				case 'status':
@@ -785,7 +933,14 @@ export class MemoryProtocolServer {
 			...(page.length ? { first_log_id: page[0].log_id, last_log_id: page.at(-1)!.log_id } : {}) };
 	}
 
-	private nextLog(room: PreviewRoom): string { room.log_id = Math.max(room.log_id + 1, ++this.serial); return String(room.log_id); }
+	/**
+	 * The next `log_id` in `room`, after every one before it: `byClock`, as a server's is (§2.2), for what a client
+	 * sends, so it groups and dates as it was sent; else the next of the demo's own.
+	 */
+	private nextLog(room: PreviewRoom, byClock = false): string {
+		room.log_id = Math.max(room.log_id + 1, ++this.serial, byClock ? Date.now() : 0);
+		return String(room.log_id);
+	}
 	private broadcast(frame: WireFrame, room?: PreviewRoom): void {
 		for (const peer of this.sockets) if (!room || room.members.has('preview_guest')) peer.deliver(frame);
 	}
@@ -816,12 +971,14 @@ export class MemoryProtocolServer {
 				p = { ...p, ext: { ...(isJsonObject(p.ext) ? p.ext : {}), editors: grant } };
 			}
 		}
-		const id = typeof p.message_id === 'string' ? p.message_id : this.nextLog(room);
-		const log = this.nextLog(room);
+		// A creation's `log_id` is its `message_id` (§2.2); a save's is the next one.
+		const id = typeof p.message_id === 'string' ? p.message_id : this.nextLog(room, true);
+		const log = typeof p.message_id === 'string' ? this.nextLog(room, true) : id;
 		const previous = typeof p.message_id === 'string' ? this.findMessage(id) : undefined;
 		// Live text: new embeds get their URLs, kept ones their server-owned fields; a tombstone ends any still live.
 		const lived = isJsonObject(p.body) && !p.deleted ? this.liveEmbeds(p.body, previous?.message) : undefined;
 		if (typeof lived === 'string') return fail(lived);
+		const uploaded = lived ? this.uploadEmbeds(lived.body, previous?.message) : undefined;
 		if (p.deleted) for (const live of this.lives.values()) if (live.message_id === id && live.state !== 'ended') this.stopLive(live);
 		const reactions = new Map<string, string[]>();
 		if (typeof p.message_id === 'string') {
@@ -842,7 +999,7 @@ export class MemoryProtocolServer {
 		const ext = p.deleted ? undefined : mergedExt(kept, p.ext);
 		const record: JsonObject = {
 			message_id: id, log_id: log, room_id: room.room_id, from,
-			...(p.body && !p.deleted ? { body: lived?.body ?? p.body } : {}),
+			...(p.body && !p.deleted ? { body: uploaded?.body ?? lived?.body ?? p.body } : {}),
 			...(p.reply_to ? { reply_to: p.reply_to } : {}),
 			...(ext ? { ext } : {}),
 			...(p.deleted ? { deleted: true } : {})
@@ -850,9 +1007,11 @@ export class MemoryProtocolServer {
 		if (reactions.size) room.reactions.set(id, reactions);
 		room.messages.push(record);
 		for (const live of lived?.created ?? []) live.message_id = id;
+		for (const token of uploaded?.created ?? []) this.uploadWrites.get(token)!.message_id = id;
 		this.broadcast({ method: 'message', params: record }, room);
-		// The write URLs of its new live text, for the sender alone, after the broadcast (§4.8.3).
-		reply({ message_id: id, log_id: log, ...(lived?.results.length ? { embeds: lived.results } : {}) });
+		// The write URLs of its new live text and uploads, for the sender alone, after the broadcast (§4.8.3).
+		const results = [...(lived?.results ?? []), ...(uploaded?.results ?? [])];
+		reply({ message_id: id, log_id: log, ...(results.length ? { embeds: results } : {}) });
 	}
 
 	private react(socket: MemorySocket, p: JsonObject, reply: (result?: JsonObject) => void, fail: (message: string) => void): void {
@@ -891,12 +1050,12 @@ export class MemoryProtocolServer {
 			const dropped = this.knobs.dropPrivate === (parent ? 'threads' : 'rooms');
 			if (!dropped && (p.private === true || (p.private === undefined && parent && this.rooms.get(parent)?.private))) room.private = true;
 		} else {
-			// An update resubmits every client field; one left out is cleared, except `private`, which is kept,
-			// and `ext`, which merges (§4.2.4, §4.12). It is a new room record.
-			room.title = typeof p.title === 'string' && p.title ? p.title : room.private && !room.parent_room_id ? undefined : room.room_id;
+			// An update merges into the client fields (§4.2.4): one left out keeps its value, and an empty one
+			// clears it. `private` is kept, and `ext` merges (§4.12). It is a new room record.
+			if (p.title !== undefined) room.title = typeof p.title === 'string' && p.title ? p.title : room.private && !room.parent_room_id ? undefined : room.room_id;
 			this.nextLog(room);
 		}
-		room.description = typeof p.description === 'string' && p.description ? p.description : undefined;
+		if (p.description !== undefined || !p.room_id) room.description = typeof p.description === 'string' && p.description ? p.description : undefined;
 		room.ext = mergedExt(room.ext, p.ext);
 		const record = this.roomRecord(room, true);
 		socket.deliver({ method: 'room_update', params: { joined: [record], users: this.users() } });
@@ -988,6 +1147,15 @@ export class MemoryProtocolServer {
 		if (name === 'help') {
 			notice('Preview commands:\n\n- `/help`: this list.\n- `/embed-terminal [title]`: a terminal to stream a program\'s output into (80×40).\n- `/embed-append [markdown]`: a message whose text streams in after the Markdown you give.\n\nRoom and message operations are handled in memory.');
 			reply();
+		} else if (name === 'avatar' && !rest.trim() && this.knobs.capabilities?.includes('embed:upload')) {
+			// One upload embed, whose file becomes your avatar once it's written (§4.8.7).
+			const embeds = Array.isArray(body.embeds) ? body.embeds : [];
+			if (embeds.length !== 1 || !isJsonObject(embeds[0]) || embeds[0].kind !== 'upload') return fail('Attach one image to /avatar');
+			const serial = this.uploadSerial++;
+			const embedId = `preview-upload-${serial}`;
+			const token = `${serial}${Math.random().toString(36).slice(2, 10)}`;
+			this.uploadWrites.set(token, { embed_id: embedId, avatar: true });
+			reply({ embeds: [{ embed_id: embedId, kind: 'upload', write_url: `${PREVIEW_ORIGIN}/upload/${token}` }] });
 		} else if (name === 'embed-terminal' || name === 'embed-append') {
 			if (!this.rooms.has(room)) return fail('Unknown room');
 			const kind = name === 'embed-terminal' ? 'terminal' : 'append';

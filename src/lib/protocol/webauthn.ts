@@ -1,12 +1,13 @@
 import { noteCredentialSource, type CredentialSource } from './passkey-notes';
 import { isJsonObject, type JsonObject } from './types';
+import { ceremonyRpId, ForeignRpIdError } from './passkey-route';
 
 export function passkeySupportError(): string | undefined {
 	if (!globalThis.isSecureContext) return 'Passkeys require HTTPS or a localhost connection.';
 	if (typeof PublicKeyCredential === 'undefined' ||
 		!PublicKeyCredential.parseCreationOptionsFromJSON ||
 		!PublicKeyCredential.parseRequestOptionsFromJSON) {
-		return 'This browser does not support passkeys. Try an up-to-date browser.';
+		return 'This browser doesn’t support passkeys. Try an up-to-date browser.';
 	}
 	return undefined;
 }
@@ -27,8 +28,7 @@ export function passkeyPublicKeyOptions(options: JsonObject): JsonObject | undef
  * server shares.
  */
 export function passkeyRpIdError(action: 'register' | 'login', publicKey: JsonObject, server: string): string | undefined {
-	const requested = action === 'register' ? (isJsonObject(publicKey.rp) ? publicKey.rp.id : undefined) : publicKey.rpId;
-	const rpId = (typeof requested === 'string' ? requested : globalThis.location?.hostname ?? '').toLowerCase();
+	const rpId = ceremonyRpId(action, publicKey);
 	let host: string;
 	try {
 		host = new URL(server).hostname.toLowerCase();
@@ -36,7 +36,7 @@ export function passkeyRpIdError(action: 'register' | 'login', publicKey: JsonOb
 		return 'Passkeys need a server address with a host name.';
 	}
 	if (rpId && (host === rpId || host.endsWith(`.${rpId}`))) return undefined;
-	return `This server (${host}) asked for a passkey for ${rpId || 'no domain'}, which is not its own.`;
+	return `This server (${host}) asked for a passkey for ${rpId || 'no domain'}, which isn’t its own.`;
 }
 
 /**
@@ -67,7 +67,7 @@ export async function requestPasskey(
 	const publicKey = passkeyPublicKeyOptions(options);
 	if (!publicKey) throw new Error('Invalid passkey options from server');
 	const foreign = passkeyRpIdError(action, publicKey, server);
-	if (foreign) throw new Error(foreign);
+	if (foreign) throw new ForeignRpIdError(foreign);
 	const credential = action === 'register'
 		? await navigator.credentials.create({
 			publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(labelledCreationOptions(publicKey, name) as unknown as PublicKeyCredentialCreationOptionsJSON), signal

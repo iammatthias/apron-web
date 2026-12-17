@@ -1,5 +1,6 @@
 /** Pure helpers over client snapshots, capabilities, and server URLs. */
 import { parseOrigins, safeAvatar, serverOrigin } from './embeds';
+import { isLoopback } from './external';
 import { cleanPlainText, withoutBidiOverrides } from './plain-text';
 import { timelineEvents } from './reducer';
 import { isJsonObject, isString } from './types';
@@ -10,9 +11,9 @@ import type {
 	MessageRecord,
 	ServerParams
 } from './types';
-import type { Capabilities, ClientSnapshot, RoomSnapshot } from './client-types';
+import type { Capabilities, ClientSnapshot, PushStatus, RoomSnapshot } from './client-types';
 
-const CAPABILITIES: Capability[] = ['history', 'edit', 'rooms', 'reactions', 'activity', 'embed:upload', 'embed:append', 'embed:terminal', 'command', 'status', 'ext', 'ext:settings', 'ext:limits', 'ext:media', 'ext:permissions', 'ext:bio', 'ext:archive', 'ext:editors'];
+const CAPABILITIES: Capability[] = ['history', 'edit', 'rooms', 'reactions', 'activity', 'embed:upload', 'embed:append', 'embed:terminal', 'command', 'status', 'ext', 'ext:settings', 'ext:limits', 'ext:media', 'ext:permissions', 'ext:bio', 'ext:archive', 'ext:editors', 'ext:command_list', 'ext:remote'];
 
 /**
  * A `server` frame's params as this client keeps them (§3.1), or undefined
@@ -24,6 +25,7 @@ export function parseServerParams(params: JsonObject | undefined): ServerParams 
 	if (!params || typeof params.apron !== 'number' || !Array.isArray(params.auth)) return undefined;
 	const auth = params.auth.filter(isString);
 	if (!auth.length) return undefined;
+	const labels = parseLabels(params.labels);
 	return {
 		apron: params.apron,
 		...(typeof params.agent === 'string' ? { agent: params.agent } : {}),
@@ -31,6 +33,7 @@ export function parseServerParams(params: JsonObject | undefined): ServerParams 
 		auth,
 		...(Array.isArray(params.signup) ? { signup: params.signup.filter(isString) } : {}),
 		...(typeof params.welcome === 'string' && params.welcome.trim() ? { welcome: params.welcome } : {}),
+		...(labels ? { labels } : {}),
 		// How it shows itself (§3.1): never what it is known by, its address (§1).
 		...(typeof params.title === 'string' ? { title: params.title } : {}),
 		...(typeof params.description === 'string' ? { description: params.description } : {}),
@@ -40,6 +43,31 @@ export function parseServerParams(params: JsonObject | undefined): ServerParams 
 		...(Array.isArray(params.status) ? { status: params.status.filter(isString) } : {}),
 		...(typeof params.ping === 'number' && Number.isFinite(params.ping) && params.ping > 0 ? { ping: params.ping } : {})
 	};
+}
+
+/** The longest label a server may give a scheme (§3.2), in characters (code points, so an emoji is one). */
+export const MAX_LABEL_CHARS = 64;
+
+/**
+ * A `server` frame's `labels` (§3.2) as this client shows them: each a
+ * string, as plain text on one line (`cleanPlainText`, line breaks as
+ * spaces), cut to `MAX_LABEL_CHARS`. A value that isn't a string, or is
+ * empty once cleaned, is dropped, and so is `labels` when it isn't an object
+ * or none is left. Keys are kept as sent, for any scheme, known or not; the
+ * object has no prototype, so a key such as `__proto__` is only a key.
+ */
+export function parseLabels(value: unknown): Record<string, string> | undefined {
+	if (!isJsonObject(value)) return undefined;
+	const labels: Record<string, string> = Object.create(null);
+	let any = false;
+	for (const [scheme, label] of Object.entries(value)) {
+		if (typeof label !== 'string') continue;
+		const clean = cleanPlainText(label.replace(/\s+/g, ' '), MAX_LABEL_CHARS);
+		if (!clean) continue;
+		labels[scheme] = clean;
+		any = true;
+	}
+	return any ? labels : undefined;
 }
 
 /**
@@ -91,13 +119,15 @@ export function topLevelRooms(rooms: readonly RoomSnapshot[]): RoomSnapshot[] {
 export function sameRoomSnapshot(a: RoomSnapshot, b: RoomSnapshot): boolean {
 	const keys = Object.keys(a) as (keyof RoomSnapshot)[];
 	if (keys.length !== Object.keys(b).length) return false;
-	return keys.every((key) => {
-		if (a[key] === b[key]) return true;
-		if (key === 'renames') return sameItems(a.renames, b.renames, (x, y) => x.log_id === y.log_id && x.title === y.title && x.previous === y.previous);
-		if (key === 'members') return sameItems(a.members, b.members, (x, y) => x === y);
-		if (key === 'readers') return sameItems(a.readers, b.readers, (x, y) => x.user_id === y.user_id && x.message_id === y.message_id);
+	// A loop rather than `every`: asked of each room with every snapshot, a call per field adds up (perf budget).
+	for (const key of keys) {
+		if (a[key] === b[key]) continue;
+		if (key === 'renames' && sameItems(a.renames, b.renames, (x, y) => x.log_id === y.log_id && x.title === y.title && x.previous === y.previous)) continue;
+		if (key === 'members' && sameItems(a.members, b.members, (x, y) => x === y)) continue;
+		if (key === 'readers' && sameItems(a.readers, b.readers, (x, y) => x.user_id === y.user_id && x.message_id === y.message_id)) continue;
 		return false;
-	});
+	}
+	return true;
 }
 
 function sameItems<T>(a: readonly T[] | undefined, b: readonly T[] | undefined, same: (x: T, y: T) => boolean): boolean {
@@ -114,8 +144,15 @@ function hasCapability(server: ServerParams | undefined, cap: Capability): boole
 	return server?.capabilities?.includes(cap) === true;
 }
 
+/** Each `server` frame's capabilities, worked out once: the client's snapshot asks again with every message, of the same frame. */
+const capabilitiesByServer = new WeakMap<ServerParams, Capabilities>();
+
 export function capabilitiesOf(server: ServerParams | undefined): Capabilities {
-	return Object.fromEntries(CAPABILITIES.map((cap) => [cap, hasCapability(server, cap)])) as Capabilities;
+	const known = server && capabilitiesByServer.get(server);
+	if (known) return known;
+	const capabilities = Object.fromEntries(CAPABILITIES.map((cap) => [cap, hasCapability(server, cap)])) as Capabilities;
+	if (server) capabilitiesByServer.set(server, capabilities);
+	return capabilities;
 }
 
 /** Edit, move, and delete controls (capability `edit`). */
@@ -231,6 +268,72 @@ export function bioOf(user: Identity | undefined): string | undefined {
 	return typeof bio === 'string' ? cleanBio(bio) || undefined : undefined;
 }
 
+/** Whether the server shows other servers' users as its own (draft extension `ext:remote`, trusted federation). */
+export const hasRemote = (server: ServerParams | undefined) => hasCapability(server, 'ext:remote');
+
+/**
+ * The ports that an address of a scheme has when it names none: `URL` drops them only for the schemes it knows (`ws`,
+ * `wss`, `http`, `https`), so IRC's, whose networks `ext:remote` bridges, are here too.
+ */
+const DEFAULT_PORTS: Readonly<Record<string, string>> = { 'irc:': '6667', 'ircs:': '6697' };
+
+/**
+ * The host of a server's or a network's address (draft extension `ext:remote`): an Apron server's `wss://a.example/ws`,
+ * or a bridged network's URI, such as `ircs://irc.libera.chat:6697` or `https://slack.com`. With its port, unless the
+ * port is its scheme's own ("irc.libera.chat"). Undefined for anything without a host, such as `mailto:` or a word.
+ */
+export function addressHost(address: unknown): string | undefined {
+	if (typeof address !== 'string') return undefined;
+	let url: URL;
+	try {
+		url = new URL(address);
+	} catch {
+		return undefined;
+	}
+	if (!url.hostname) return undefined;
+	const host = url.port && DEFAULT_PORTS[url.protocol] !== url.port ? url.host : url.hostname;
+	return withoutBidiOverrides(host) || undefined;
+}
+
+/**
+ * Where a user comes from (draft extension `ext:remote`, `ext.remote`): the host of `remote.server`, the server or
+ * network they are a user of, however many servers they came through (`via`, the link that wrote them here, isn't
+ * shown); and whether they are a link, the account that writes for that server (no `remote.user_id`). Undefined for a
+ * user of this server, or a `remote` whose `server` has no host. Read only from `ext.remote`, never from the `user_id`,
+ * which any server may shape as it likes.
+ */
+export function remoteOf(user: { ext?: unknown } | undefined): { host: string; link: boolean } | undefined {
+	const remote = isJsonObject(user?.ext) ? user.ext.remote : undefined;
+	if (!isJsonObject(remote)) return undefined;
+	const host = addressHost(remote.server);
+	if (host === undefined) return undefined;
+	return { host, link: !(typeof remote.user_id === 'string' && remote.user_id !== '') };
+}
+
+/**
+ * The address of the server or network a user is from (draft extension `ext:remote`): their `ext.remote.server`, as
+ * written, where it has a host (`remoteOf`). Undefined for a user of this server.
+ */
+export function remoteServer(user: { ext?: unknown } | undefined): string | undefined {
+	const remote = isJsonObject(user?.ext) ? user.ext.remote : undefined;
+	return isJsonObject(remote) && typeof remote.server === 'string' && addressHost(remote.server) !== undefined ? remote.server : undefined;
+}
+
+/**
+ * How a room or thread is shared with other servers (draft extension `ext:remote`), from its record's `ext.remote`:
+ * `hostedBy`, the host of `server`, for a mirror room (the original room's, whatever `via` it came through); and
+ * `sharedWith`, the hosts of its `links`, each once, in order. A room can have both: a mirror room that is shared on.
+ * Undefined when it has neither.
+ */
+export function roomRemoteOf(record: { ext?: unknown } | undefined): { hostedBy?: string; sharedWith: string[] } | undefined {
+	const remote = isJsonObject(record?.ext) ? record.ext.remote : undefined;
+	if (!isJsonObject(remote)) return undefined;
+	const hostedBy = addressHost(remote.server);
+	const sharedWith = Array.isArray(remote.links) ? [...new Set(remote.links.map(addressHost).filter(isString))] : [];
+	if (hostedBy === undefined && !sharedWith.length) return undefined;
+	return { ...(hostedBy !== undefined ? { hostedBy } : {}), sharedWith };
+}
+
 /** How a server shows itself (§3.1), where people pick it or sign in to it, always beside its address. */
 export interface ServerLook {
 	/** Its `title`, plain text; absent without one, when clients show its address. */
@@ -312,6 +415,24 @@ function mediaTypes(value: unknown): MediaTypes | undefined {
 	return types;
 }
 
+/** The extensions a Markdown file goes by, as a file picker's `accept` lists them. */
+export const MARKDOWN_EXTENSIONS = ['.md', '.markdown', '.mdown', '.mkd'] as const;
+
+/** Whether a file named `name` is Markdown, as its name says: an upload embed carries no type (§4.8.4). */
+export function isMarkdownName(name: string | undefined): boolean {
+	const lower = name?.trim().toLowerCase();
+	return Boolean(lower && MARKDOWN_EXTENSIONS.some((extension) => lower.endsWith(extension)));
+}
+
+/** The extensions a plain text file goes by. */
+export const PLAIN_TEXT_EXTENSIONS = ['.txt'] as const;
+
+/** Whether a file named `name` is plain text, as its name says: an upload embed carries no type (§4.8.4). */
+export function isPlainTextName(name: string | undefined): boolean {
+	const lower = name?.trim().toLowerCase();
+	return Boolean(lower && PLAIN_TEXT_EXTENSIONS.some((extension) => lower.endsWith(extension)));
+}
+
 /**
  * What a category takes of a file of `type`, the type the client declares
  * for it (`File.type`, or `application/octet-stream` without one): the
@@ -326,11 +447,61 @@ export function mediaLimit(types: MediaTypes, type: string): MediaLimit | undefi
 	return undefined;
 }
 
-/** The VAPID public key (base64url) of the server's `webpush` push kind (§4.9), if it offers one. */
+/**
+ * Whether a server speaks version 10's push (§4.9): only a server of an earlier version than 11. From it, the client
+ * reads `server.push.wake` and `webpush.key` where the version 11 fields are missing, and registers with `wake` and
+ * `keys` where version 11 has `triggers` and `subscription_keys` (versions 8 and 9 used the same fields).
+ */
+function readsVersion10Push(server: ServerParams): boolean {
+	return server.apron < 11;
+}
+
+/**
+ * The server's `webpush` push kind configuration (§4.9.3), if it offers one: its VAPID public key (base64url,
+ * `vapid_key`) and the triggers it supports for it (`triggers`, as the server lists them; undefined when it lists
+ * none, which version 11 requires it to: its defaults apply). From a server of version 10, which sent the key as
+ * `key` and the triggers as wake scopes at `server.push.wake`, those stand in for missing ones.
+ */
+export function webPushConfig(server: ServerParams | undefined): { key: string; triggers?: unknown[] } | undefined {
+	const push = server?.push;
+	const webpush = push?.webpush;
+	if (!server || !push || !isJsonObject(webpush)) return undefined;
+	const old = readsVersion10Push(server);
+	const key = typeof webpush.vapid_key === 'string' ? webpush.vapid_key : old ? webpush.key : undefined;
+	if (typeof key !== 'string' || !key) return undefined;
+	const triggers = Array.isArray(webpush.triggers) ? webpush.triggers : old && Array.isArray(push.wake) ? push.wake : undefined;
+	return { key, ...(triggers ? { triggers } : {}) };
+}
+
+/**
+ * The `push_register` params (§4.9.1) to send `server` for a registration, which is kept in version 11's terms:
+ * as they are, or for a server of version 10 (`readsVersion10Push`), with `triggers` sent as `wake` and a
+ * `webpush` registration's `subscription_keys` as `keys`.
+ */
+export function pushRegisterParams<T extends JsonObject>(registration: T, server: ServerParams | undefined): T {
+	if (!server || !readsVersion10Push(server)) return registration;
+	const { triggers, subscription_keys: keys, ...rest } = registration;
+	return {
+		...rest,
+		...(keys !== undefined ? (registration.kind === 'webpush' ? { keys } : { subscription_keys: keys }) : {}),
+		...(triggers !== undefined ? { wake: triggers } : {})
+	} as T;
+}
+
+/**
+ * A `push_register` result's `state` and `reason` (§4.9.1), which every result of version 11 carries. Undefined
+ * without a `state`, as a version 10 server's `{}`. A `reason` that isn't a non-empty string is left out.
+ */
+export function pushStatusOf(result: JsonObject | undefined): PushStatus | undefined {
+	const state = result?.state;
+	if (typeof state !== 'string' || !state) return undefined;
+	const reason = result?.reason;
+	return { state, ...(typeof reason === 'string' && reason.trim() ? { reason } : {}) };
+}
+
+/** The VAPID public key (base64url) of the server's `webpush` push kind (§4.9.3), if it offers one. */
 export function webPushKey(server: ServerParams | undefined): string | undefined {
-	const webpush = server?.push?.webpush;
-	const key = isJsonObject(webpush) ? webpush.key : undefined;
-	return typeof key === 'string' && key ? key : undefined;
+	return webPushConfig(server)?.key;
 }
 
 export function defaultWebSocketUrl(locationLike?: Location): string {
@@ -374,7 +545,10 @@ export function sameServer(a: string | undefined, b: string | undefined): boolea
 	}
 }
 
-/** What the user typed for a server, as its address (`serverAddress`): a WebSocket URL, an HTTP(S) base URL, a path on this host, or a bare host. */
+/**
+ * What the user typed for a server, as its address (`serverAddress`): a WebSocket URL, an HTTP(S) base URL, a path on
+ * this host, or a bare host, `wss:` from an `https:` page (which can't open `ws:` to another device) and `ws:` on this one.
+ */
 export function normalizeWebSocketUrl(input: string, locationLike?: Location): string {
 	const value = input.trim();
 	if (!value) return serverAddress(defaultWebSocketUrl(locationLike));
@@ -385,5 +559,6 @@ export function normalizeWebSocketUrl(input: string, locationLike?: Location): s
 		const base = locationLike ? `${locationLike.protocol === 'https:' ? 'wss:' : 'ws:'}//${locationLike.host}` : 'ws://localhost:5173';
 		return serverAddress(`${base}${value}`);
 	}
-	return serverAddress(`ws://${value}`);
+	const plain = serverAddress(`ws://${value}`);
+	return locationLike?.protocol === 'https:' && !isLoopback(new URL(plain).hostname) ? serverAddress(`wss://${value}`) : plain;
 }

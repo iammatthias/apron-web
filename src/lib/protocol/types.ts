@@ -1,5 +1,5 @@
 /**
- * Wire types and decoders for Apron protocol v10 (`protocol/PROTOCOL.md`).
+ * Wire types and decoders for Apron protocol v11 (`protocol/PROTOCOL.md`).
  * Decoders normalize server records to the fields the protocol defines
  * and drop unknown top-level keys (§1: unknown keys MAY be dropped), while
  * copying known values exactly, including `ext`, literal `null`s, unknown embed
@@ -15,7 +15,7 @@ export interface JsonObject {
  * Optional features of `server.capabilities` (§4) that this client uses;
  * it ignores the rest.
  */
-export type Capability = 'history' | 'edit' | 'rooms' | 'reactions' | 'activity' | 'embed:upload' | 'embed:append' | 'embed:terminal' | 'command' | 'status' | 'ext' | 'ext:settings' | 'ext:limits' | 'ext:media' | 'ext:permissions' | 'ext:bio' | 'ext:archive' | 'ext:editors';
+export type Capability = 'history' | 'edit' | 'rooms' | 'reactions' | 'activity' | 'embed:upload' | 'embed:append' | 'embed:terminal' | 'command' | 'status' | 'ext' | 'ext:settings' | 'ext:limits' | 'ext:media' | 'ext:permissions' | 'ext:bio' | 'ext:archive' | 'ext:editors' | 'ext:command_list' | 'ext:remote';
 
 /**
  * A user object (§3.3). Current objects (`you`, `new` in `user`, room
@@ -159,6 +159,12 @@ export interface ServerParams {
 	signup?: string[];
 	/** CommonMark for the sign-in screen (§3.2): how this server's schemes fit together. */
 	welcome?: string;
+	/**
+	 * What the user signs in with, by scheme (§3.2), such as `{"external":
+	 * "Acme SSO"}`: plain text, one line, at most `MAX_LABEL_CHARS`, as
+	 * `parseLabels` keeps them. Only schemes with a label are here.
+	 */
+	labels?: Record<string, string>;
 	/** A plain display name (§3.1); without it, clients show the server's address. Never what a server is known by. */
 	title?: string;
 	/** CommonMark (§3.1): in a few words, what the server is about. */

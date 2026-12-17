@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pushIdFor, loadLastSignIn, saveLastSignIn, loadRecentServers, refreshRecentServer, rememberServer, starServer, forgetServer, hideDescription, loadAppearance, loadShutMemberSections, saveShutMemberSections, loadSidebarFolds, saveSidebarFolds, loadHiddenDescriptions, loadAddedRooms, saveAddedRooms, loadThreadFolds, saveThreadFolds, loadRoomOrder, saveRoomOrder, showDescription, descriptionHidden, loadNotificationsEnabled, loadNotifyScopes, loadWebPushAccounts, notificationsChosen, loadWebPushOwner, saveAppearance, saveNotificationsEnabled, saveNotifyScopes, saveWebPushEnabled, saveWebPushOwner } from './storage';
+import { pushIdFor, loadLastSignIn, saveLastSignIn, loadLastAccount, saveLastAccount, forgetLastAccount, loadRecentServers, refreshRecentServer, rememberServer, starServer, forgetServer, hideDescription, showDescription, loadAppearance, loadClosedTerminals, saveTerminalClosed, loadShutMemberSections, saveShutMemberSections, loadSidebarFolds, saveSidebarFolds, loadHiddenDescriptions, loadAddedRooms, saveAddedRooms, loadThreadFolds, saveThreadFolds, loadRoomOrder, saveRoomOrder, descriptionHidden, descriptionUpdated, loadNotificationsEnabled, loadNotifyScopes, loadWebPushAccounts, notificationsChosen, loadWebPushOwner, saveAppearance, saveNotificationsEnabled, saveNotifyScopes, saveWebPushEnabled, saveWebPushOwner, loadDraft, UNADDED } from './storage';
 import { notifyAccount } from './notify-scopes';
 import { memoryStorage } from '$lib/test/storage';
 
@@ -127,6 +127,27 @@ describe('preference storage', () => {
 		expect(loadLastSignIn('wss://chat.example/')).toBeUndefined();
 	});
 
+	it('keeps the account each server was last signed in to as, by its address, until its history is forgotten', () => {
+		expect(loadLastAccount('wss://chat.example/')).toBeUndefined();
+		saveLastAccount('WSS://Chat.Example:443', 'ada');
+		expect(loadLastAccount('wss://chat.example/')).toBe('ada');
+		saveLastAccount('wss://other.example/', 'bob');
+		saveLastAccount('wss://chat.example/', 'grace');
+		expect(JSON.parse(values.get('apron.lastAccount')!)).toEqual({ 'wss://other.example/': 'bob', 'wss://chat.example/': 'grace' });
+		// Another account's forgetting leaves it; its own takes it.
+		forgetLastAccount('wss://chat.example/', 'ada');
+		expect(loadLastAccount('wss://chat.example/')).toBe('grace');
+		forgetLastAccount('wss://chat.example/', 'grace');
+		expect(loadLastAccount('wss://chat.example/')).toBeUndefined();
+		expect(loadLastAccount('wss://other.example/')).toBe('bob');
+		forgetLastAccount();
+		expect(loadLastAccount('wss://other.example/')).toBeUndefined();
+		values.set('apron.lastAccount', '{"wss://chat.example/":7}');
+		expect(loadLastAccount('wss://chat.example/')).toBeUndefined();
+		values.set('apron.lastAccount', 'not json');
+		expect(loadLastAccount('wss://chat.example/')).toBeUndefined();
+	});
+
 	it('keeps notifications off until chosen', () => {
 		expect(loadNotificationsEnabled()).toBe(false);
 		expect(notificationsChosen()).toBe(false);
@@ -232,33 +253,92 @@ describe('preference storage', () => {
 		expect(loadAppearance()).toBeUndefined();
 	});
 
-	it('keeps a description put away until it is edited, and forgets the oldest past the limit', () => {
+	it('keeps a description put away until it is brought back, marks it edited since, and forgets the oldest past the limit', () => {
 		expect(loadHiddenDescriptions()).toEqual({});
 		let hidden = hideDescription({}, 'general', 'Say hello.');
-		expect(descriptionHidden(hidden, 'general', 'Say hello.')).toBe(true);
-		expect(descriptionHidden(hidden, 'general', 'Say hello, and read the rules.')).toBe(false);
-		expect(descriptionHidden(hidden, 'random', 'Say hello.')).toBe(false);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'general', 'Say hello.')).toBe(true);
-		expect(descriptionHidden(showDescription(hidden, 'general'), 'general', 'Say hello.')).toBe(false);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'general', 'Say hello.')).toBe(false);
+		expect(descriptionHidden(hidden, 'general')).toBe(true);
+		expect(descriptionHidden(hidden, 'random')).toBe(false);
+		expect(descriptionUpdated(hidden, 'general', 'Say hello.')).toBe(false);
+		// Edited since: still put away, and marked.
+		expect(descriptionUpdated(hidden, 'general', 'Say hello, and read the rules.')).toBe(true);
+		expect(descriptionUpdated(hidden, 'random', 'Say hello, and read the rules.')).toBe(false);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'general')).toBe(true);
+		// Read whole (or put away again, or acknowledged), it's recorded as it now reads: no longer marked.
+		hidden = hideDescription(hidden, 'general', 'Say hello, and read the rules.');
+		expect(descriptionUpdated(loadHiddenDescriptions(), 'general', 'Say hello, and read the rules.')).toBe(false);
+		// Past the most kept, the ones put away longest ago show again first.
 		for (let i = 0; i < 200; i++) hidden = hideDescription(hidden, `room${i}`, 'Description');
 		expect(Object.keys(hidden)).toHaveLength(200);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'general', 'Say hello.')).toBe(false);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'room199', 'Description')).toBe(true);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'general')).toBe(false);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'room199')).toBe(true);
 		values.set('apron.hiddenSummaries', '{broken');
 		expect(loadHiddenDescriptions()).toEqual({});
 	});
 
-	it('keeps the descriptions another tab put away, or brought back, since this one loaded them', () => {
+	it('brings a description put away back, as another tab left the rest', () => {
+		const here = hideDescription({}, 'general', 'Say hello.');
+		hideDescription(loadHiddenDescriptions(), 'design', 'Critiques.');
+		const hidden = showDescription(here, 'general');
+		expect(descriptionHidden(hidden, 'general')).toBe(false);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'general')).toBe(false);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'design')).toBe(true);
+	});
+
+	it('keeps terminals closed as saved by any tab, forgets the oldest past the limit, and reads nothing from a broken entry', () => {
+		const here = loadClosedTerminals();
+		saveTerminalClosed(loadClosedTerminals(), 'a', true);
+		expect(saveTerminalClosed(here, 'b', true)).toEqual(['a', 'b']);
+		expect(saveTerminalClosed(loadClosedTerminals(), 'a', false)).toEqual(['b']);
+		for (let i = 0; i < 500; i++) saveTerminalClosed([], `${i}`, true);
+		expect(loadClosedTerminals()[0]).toBe('0');
+		expect(loadClosedTerminals()).toHaveLength(500);
+		values.set('apron.closedTerminals', '{broken');
+		expect(loadClosedTerminals()).toEqual([]);
+	});
+
+	it('keeps the descriptions another tab put away since this one loaded them', () => {
 		const here = loadHiddenDescriptions();
 		hideDescription(loadHiddenDescriptions(), 'general', 'Say hello.');
 		hideDescription(loadHiddenDescriptions(), 'design', 'Critiques.');
 		const hidden = hideDescription(here, 'random', 'Anything goes.');
-		expect(descriptionHidden(hidden, 'general', 'Say hello.')).toBe(true);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'general', 'Say hello.')).toBe(true);
-		expect(descriptionHidden(loadHiddenDescriptions(), 'random', 'Anything goes.')).toBe(true);
-		showDescription(loadHiddenDescriptions(), 'design');
-		expect(descriptionHidden(showDescription(hidden, 'random'), 'design', 'Critiques.')).toBe(false);
-		expect(Object.keys(loadHiddenDescriptions())).toEqual(['general']);
+		expect(descriptionHidden(hidden, 'general')).toBe(true);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'general')).toBe(true);
+		expect(descriptionHidden(loadHiddenDescriptions(), 'random')).toBe(true);
+		expect(Object.keys(loadHiddenDescriptions())).toEqual(['general', 'design', 'random']);
+	});
+});
+
+describe('kept drafts', () => {
+	it('keeps a queued message’s files, and where it got to posting them', () => {
+		const files = [{ key: 'q1/0', title: 'a.png', type: 'image/png', size: 3, width: 4, height: 3 }];
+		const posted = { message: 'm1', request: 'q1', embeds: ['e1'], at: 5, reattached: 1 };
+		values.set('apron.draft:room', JSON.stringify({ text: '', queued: [{ kind: 'message', id: 'q1', at: 1, text: '', files, posted }] }));
+		expect(loadDraft('room')?.draft.queued).toEqual([{ kind: 'message', id: 'q1', at: 1, text: '', files, posted }]);
+	});
+
+	it('keeps a queued edit’s files too', () => {
+		const files = [{ key: 'e1/0', title: 'a.png', type: 'image/png', size: 3 }];
+		const posted = { message: 'm1', request: 'e1', embeds: ['x1'], at: 5 };
+		const edit = { kind: 'edit', id: 'e1', at: 1, target: 'm1', text: 'hi', about: { text: 'hey' }, files, posted };
+		values.set('apron.draft:room', JSON.stringify({ text: '', queued: [edit] }));
+		expect(loadDraft('room')?.draft.queued).toEqual([edit]);
+	});
+
+	it('reads a file it can’t make sense of as gone: the message is refused as it goes, rather than sent without it', () => {
+		values.set('apron.draft:room', JSON.stringify({ text: '', queued: [{ kind: 'message', id: 'q1', at: 1, text: 'hi', files: [{ key: 'q1/0' }] }] }));
+		expect(loadDraft('room')?.draft.queued).toEqual([{ kind: 'message', id: 'q1', at: 1, text: 'hi', files: [] }]);
+	});
+
+	it('fails a message an earlier version queued people to add before, rather than sending it without them', () => {
+		const queued = [
+			{ kind: 'members', id: 'q1', at: 1, userIds: ['@carol'], names: ['Carol'] },
+			{ kind: 'message', id: 'q2', at: 1, text: 'hi @carol', mentions: ['@carol'] },
+			{ kind: 'message', id: 'q3', at: 2, text: 'and then' }
+		];
+		values.set('apron.draft:room', JSON.stringify({ text: '', queued }));
+		expect(loadDraft('room')?.draft.queued).toEqual([
+			{ kind: 'message', id: 'q2', at: 1, text: 'hi @carol', mentions: ['@carol'], failed: UNADDED },
+			{ kind: 'message', id: 'q3', at: 2, text: 'and then' }
+		]);
 	});
 });

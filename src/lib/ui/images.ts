@@ -14,7 +14,10 @@
  * Without stated limits nothing is refused here: the server's 413 or 415 decides.
  */
 
-import { mediaLimit, type MediaTypes } from '$lib/protocol/client-views';
+import { isMarkdownName, mediaLimit, type MediaTypes } from '$lib/protocol/client-views';
+
+/** What some systems type a Markdown file as, in place of `text/markdown`. */
+const UNREGISTERED_MARKDOWN = ['text/x-markdown', 'text/x-md'];
 
 /** What the client aims for: uploads under 5 MB, avatars under 256 KB. */
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
@@ -188,7 +191,7 @@ function declared(file: Blob): string {
 function accept(file: File, limits: MediaTypes | undefined): void {
 	if (!limits) return;
 	const limit = mediaLimit(limits, declared(file));
-	if (!limit) throw new NotAcceptedError(`This server doesn't take this type of file${file.name ? ` (${file.name})` : ''}`);
+	if (!limit) throw new NotAcceptedError(`This server doesn’t take this type of file${file.name ? ` (${file.name})` : ''}`);
 	if (limit.max_bytes !== undefined && file.size > limit.max_bytes) {
 		throw new NotAcceptedError(`${file.name || 'The file'} is too large to send: this server takes ${kindOf(declared(file))} up to ${limitSize(limit.max_bytes)}`);
 	}
@@ -251,6 +254,11 @@ export async function prepareUpload(
 		return { file: sent, ...size };
 	};
 	const facts = sniffImage(await headOf(file));
+	// A Markdown file its system gave no type (Windows, often) or an unregistered one goes as `text/markdown` where the
+	// server takes that, rather than as a type it may not; an image named `.md` stays an image.
+	if (!facts && (!file.type || UNREGISTERED_MARKDOWN.includes(file.type)) && isMarkdownName(file.name) && (!limits || mediaLimit(limits, 'text/markdown'))) {
+		file = new File([file], file.name, { type: 'text/markdown', lastModified: file.lastModified });
+	}
 	// Other formats the browser decodes (HEIC, AVIF, BMP) are converted, since not every browser shows them.
 	if (!facts && !file.type.startsWith('image/')) return asIs();
 	if (facts?.animated) return asIs(codec ? await dimensions(codec, file) : undefined, facts.metadata ? await withoutMetadata(file, facts.type) : file);
@@ -276,7 +284,7 @@ export async function prepareUpload(
 			if (side <= MIN_SIDE) break;
 			side = Math.max(MIN_SIDE, Math.round(side * SHRINK));
 		}
-		throw new ImageTooLargeError(`${file.name || 'The image'} couldn't be made small enough to send`);
+		throw new ImageTooLargeError(`${file.name || 'The image'} couldn’t be made small enough to send`);
 	} finally {
 		image.close?.();
 	}
@@ -297,12 +305,12 @@ export async function prepareAvatar(
 		return { file };
 	}
 	const fit = reencoding(limits, maxBytes, Math.max(...sides));
-	if (!fit.types.length) throw new NotAcceptedError("This server doesn't take avatars as WebP or JPEG");
+	if (!fit.types.length) throw new NotAcceptedError("This server doesn’t take avatars as WebP or JPEG");
 	let image: DecodedImage;
 	try {
 		image = await codec.decode(file);
 	} catch {
-		throw new Error('That file is not an image this browser can read');
+		throw new Error('That file isn’t an image this browser can read');
 	}
 	try {
 		const crop = centerSquare(image.width, image.height);
@@ -311,7 +319,7 @@ export async function prepareAvatar(
 			const blob = await encodeUnder(codec, image, crop, side, side, fit.maxBytes, fit.types);
 			if (blob) return { file: new File([blob], renamed(file.name || 'avatar', blob.type), { type: blob.type }), width: side, height: side };
 		}
-		throw new ImageTooLargeError(`The avatar couldn't be made smaller than ${limitSize(fit.maxBytes)}`);
+		throw new ImageTooLargeError(`The avatar couldn’t be made smaller than ${limitSize(fit.maxBytes)}`);
 	} finally {
 		image.close?.();
 	}
@@ -340,13 +348,6 @@ function kindOf(type: string): string {
 	return group === 'image' ? 'images' : group === 'audio' || group === 'video' ? group : 'files like this';
 }
 
-/** A file's size for people: bytes, whole KB, or MB to one decimal. */
-export function fileSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** `createImageBitmap` and a canvas, or undefined where the platform has neither. */
 export function browserCodec(): ImageCodec | undefined {
 	if (typeof createImageBitmap === 'undefined') return undefined;
@@ -357,7 +358,7 @@ export function browserCodec(): ImageCodec | undefined {
 		async encode(image, crop, width, height, type, quality) {
 			const canvas = offscreen ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
 			const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
-			if (!context) throw new Error('This browser cannot resize images');
+			if (!context) throw new Error('This browser can’t resize images');
 			// JPEG has no transparency: transparent pixels would turn black.
 			if (type === 'image/jpeg') {
 				context.fillStyle = '#fff';
@@ -367,7 +368,7 @@ export function browserCodec(): ImageCodec | undefined {
 			context.drawImage(image as ImageBitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height);
 			if (offscreen) return (canvas as OffscreenCanvas).convertToBlob({ type, quality });
 			const element = canvas as HTMLCanvasElement;
-			return new Promise<Blob>((resolve, reject) => element.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The image could not be encoded'))), type, quality));
+			return new Promise<Blob>((resolve, reject) => element.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The image couldn’t be encoded'))), type, quality));
 		}
 	};
 }

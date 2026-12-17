@@ -1,4 +1,4 @@
-import type { Component, Snippet } from 'svelte';
+import type { Snippet } from 'svelte';
 import type { ClassValue } from 'svelte/elements';
 import type { MediaSrc, Sender } from './util';
 export type { MediaSrc, Sender };
@@ -9,7 +9,8 @@ export interface OG {
 	description?: string;
 	site_name?: string;
 	/** Each medium: its `url` where it may load, else what a click may load (`ask`), else neither. */
-	image?: { url?: MediaSrc; type?: string; width?: number; height?: number; alt?: string; ask?: MediaAskProps };
+	/** `animated`: it may be (a GIF, say), so it may be held still (`EmbedProps.autoplay`). */
+	image?: { url?: MediaSrc; type?: string; width?: number; height?: number; alt?: string; ask?: MediaAskProps; animated?: boolean };
 	video?: { url?: MediaSrc; type?: string; width?: number; height?: number; ask?: MediaAskProps };
 	audio?: { url?: MediaSrc; type?: string; ask?: MediaAskProps };
 }
@@ -38,6 +39,11 @@ export interface EmbedProps {
 	/** upload, sender side only: 0–1 while the HTTP write to `write_url` is in flight (§4.8.3); `failed` if it never completed, a string saying why. */
 	progress?: number;
 	failed?: boolean | string;
+	/**
+	 * upload, sender side only, while pending: the image on this device (an object URL), shown in its place until the
+	 * server's copy arrives, with `progress` along its foot while it's written.
+	 */
+	local?: { src: string; width?: number; height?: number };
 	/** upload: a detail line under the file name: what it is (size, type) on a file card without og media, or ahead of Uploading… while pending. */
 	detail?: string;
 	/**
@@ -46,10 +52,21 @@ export interface EmbedProps {
 	 */
 	onview?: (event: MouseEvent) => void;
 	/**
+	 * upload shown as a file card: a plain click (`plainClick`) on it calls this instead of following the link, to show
+	 * the file full screen, such as a Markdown file in a DocViewer. Other clicks still open or download it.
+	 */
+	onpreview?: (event: MouseEvent) => void;
+	/**
 	 * upload with og.image: what a MediaViewer shows of the picture, on the link around it as `data-viewer-src`,
 	 * `-title`, `-alt`, `-detail`, `-width` and `-height`, which a viewer reads to page through a timeline's images.
 	 */
 	viewer?: Partial<Omit<MediaItem, 'href'>>;
+	/**
+	 * With an animated og.image (`og.image.animated`): whether it plays by itself (true when omitted), for 5 seconds
+	 * (`PLAY_FOR`) before it holds still. One that doesn't shows its first frame. An upload's has a button to play it
+	 * on and pause it, whatever this says; a card's, in a link, has none.
+	 */
+	autoplay?: boolean;
 	/** terminal (§4.8.6): live while `url` is set and not `done`. A terminal's plain text without `attach`; on the fallback card, a note in place of a link (EmbedFrame's, for an address it can't use). */
 	text?: string;
 	done?: boolean;
@@ -64,6 +81,12 @@ export interface EmbedProps {
 	onexpand?: (expand: HTMLButtonElement) => void;
 	/** terminal: shows Copy in the header, which calls this to copy the screen's text; resolves whether it did, which Copy then says for a moment. */
 	oncopy?: () => boolean | Promise<boolean>;
+	/** terminal: shows Close in the header, which calls this to close it: hide its screen, and stop reading its stream. */
+	onclose?: () => void;
+	/** terminal: closed, so only its header shows, saying Closed, with Show (which calls `onshow`) in place of Close; only with `onshow`. */
+	closed?: boolean;
+	/** terminal, while `closed`: shows Show in the header, which calls this to show it again. */
+	onshow?: () => void;
 	/** terminal: the stream on a page of its own (such as terminal.apron.chat's), linked from the header, opening in a new tab. */
 	page?: string;
 	/** iframe: `height` is a suggestion, clamped to iframe-max-h; `live` false shows the paused placeholder. */
@@ -93,6 +116,8 @@ export interface ReactionChip {
 	image?: { src: MediaSrc; alt: string; width?: number; height?: number };
 	/** A key the client can't show: a placeholder shape, the key its tooltip. */
 	placeholder?: boolean;
+	/** A key shown as text, such as `[Accept]`: one line, cut with an ellipsis where long. */
+	text?: string;
 	count: number;
 	mine?: boolean;
 	/** "You, Ada and Bob" for the tooltip */
@@ -101,9 +126,45 @@ export interface ReactionChip {
 	title?: string;
 	/** What a screen reader hears, in place of the emoji, count and what a click does. */
 	label?: string;
+	/** Your change to it waits to be confirmed: dimmed, as it isn't so yet. */
+	pending?: boolean;
+	/** Suggested by the message's sender and nobody's yet (`ext:suggest_reactions`): shown at a count of 0, faded; a click reacts with it. */
+	suggested?: boolean;
 }
 
-/** One button of a MessageActions toolbar. */
+/**
+ * One of your actions the server hasn't confirmed yet, as a mark at the end of the row's text line (`PendingMarks`):
+ * `waiting` (grey clock) goes by itself; `retrying` (orange) goes again by itself after a wait; `failed` (red) needs you.
+ */
+export interface PendingMark {
+	/** Its action's id: what opening its menu names. */
+	id: string;
+	/** `sending` is a `waiting` one going now, connected: its answer not back yet. */
+	state: 'waiting' | 'sending' | 'retrying' | 'failed';
+	/** Its accessible name and tooltip, such as "Edit: queued". */
+	label: string;
+}
+
+/** One pending action's part of a PendingMenu: what it is and waits for, in its state's tone, and what you can do. */
+export interface PendingMenuSection {
+	/** Its action's id: what choosing an item names. */
+	id: string;
+	/** What it is ("Message", "Reaction"), top left; and its status ("Queued", "Retrying", "Failed"), top right. */
+	kind: string;
+	status: string;
+	/** One line of what it does, cut short to fit: its text, or the reaction and its message. */
+	preview?: string;
+	/** Whether it can be taken back: a trash button in its corner (Discard queued action), chosen as `discard`. */
+	discardable?: boolean;
+	/** Its request is out, its answer not back: a spinner in the corner, where the trash would be. */
+	busy?: boolean;
+	detail?: string;
+	tone: PendingMark['state'];
+	items: readonly { command: string; label: string }[];
+	note?: string;
+}
+
+/** One button of a MessageActions toolbar. A new field goes in DockedActions' FIELDS too (a type error until it does). */
 export interface MessageAction {
 	id?: string;
 	/** What a screen reader hears. */
@@ -111,7 +172,7 @@ export interface MessageAction {
 	/** A short text glyph; omitted, the label shows. */
 	glyph?: string;
 	/**
-	 * An icon (ActionIcons'): the toolbar shows it alone, its name in the tooltip, and touch's menu shows it
+	 * An icon (Icons'): the toolbar shows it alone, its name in the tooltip, and touch's menu shows it
 	 * beside the glyph or label.
 	 */
 	icon?: Snippet;
@@ -133,6 +194,8 @@ export interface MessageAction {
 	testid?: string;
 	danger?: boolean;
 	hidden?: boolean;
+	/** Shown, and not for now: pressing it does nothing, and its tooltip (`title`) says why. */
+	disabled?: boolean;
 }
 
 /** A backend the viewer connected. `label` defaults to the `server` frame's `name` or the host; `icon` is a viewer setting. */
@@ -167,6 +230,11 @@ export interface MediaItem {
 	detail?: string;
 	/** The original, which Open original opens in a new tab. */
 	href?: string;
+	/**
+	 * The original as an image to load, where it may load from: drawn in place of `src` (a preview, §4.8.4) once the
+	 * image is zoomed past the preview's own pixels and the original has loaded.
+	 */
+	original?: MediaSrc;
 	/** Its size, so the image keeps its shape while it loads. */
 	width?: number;
 	height?: number;
@@ -190,6 +258,8 @@ export interface Reactor extends Sender {
 	you?: boolean;
 	/** Show `@user_id` under the name, where it tells people apart: another user listed or shown has the same name. Off by default. */
 	handle?: boolean;
+	/** The host of the server a remote user comes from (`ext:remote`), in parentheses after the name. */
+	origin?: string;
 }
 
 /** A file on a draft (§4.8.4), as Attachments shows it. */
@@ -208,8 +278,13 @@ export interface ComposerField {
 	/** The placeholder: the Composer's `placeholder`, else "Message {room}" or "Reply in {thread}". */
 	placeholder: string;
 	disabled: boolean;
-	/** The draft is a command (`canCommand`): the field is set in monospace by the Composer. */
+	/**
+	 * The draft is a command (`canCommand`): the Composer sets the field in monospace and, by its `ap-composer-field`
+	 * class, `autocapitalize="none"`, `autocorrect="off"` and `spellcheck="false"` on it while the Command tag shows.
+	 */
 	command: boolean;
+	/** The field's accessible name: "Message", "Command", or "Edit message" where the Composer edits a sent message (`oncancel`). */
+	label: string;
 }
 
 /** What a MarkdownEditor gives your own `field`: its class, for the editor's look, and its name, placeholder and state. */
@@ -235,12 +310,26 @@ export interface RoomFormField {
 	submit: () => void;
 }
 
-/** What the MessageEditor gives your own `field`: put both on it, for the editor's look and the field's name. */
-export interface MessageEditorField {
-	/** The editor's field class, `ap-msgedit-field`. */
-	class: string;
-	/** The field's accessible name, "Edit message". */
-	label: string;
+/**
+ * What a room's or thread's description field is drawn with, wherever it is written (RoomForm, creating; the
+ * DescriptionSheet, editing): its name and placeholder, saving or not, how tall it starts, and how it submits.
+ */
+export function descriptionField(thread: boolean, field: Omit<RoomFormField, 'label' | 'placeholder'>): RoomFormField {
+	return {
+		label: thread ? 'Thread description' : 'Room description',
+		placeholder: thread ? 'What this thread is about, or what it settled. Shows on its card and at the top of the thread.' : 'What this room is for.',
+		...field
+	};
+}
+
+/**
+ * What RoomForm draws a new thread's first message with: its name and placeholder, with the height and submit it's
+ * given. Started on a message, it's a reply to that message's sender.
+ */
+export function firstMessageField(replyTo: string | undefined, field: Omit<RoomFormField, 'label' | 'placeholder'>): RoomFormField & { heading: string } {
+	return replyTo !== undefined
+		? { label: 'Reply', heading: `Reply to ${replyTo}`, placeholder: 'Your reply', ...field }
+		: { label: 'First message', heading: 'First message', placeholder: 'The thread’s first message', ...field };
 }
 
 /** A room or thread a `#` can name, in the MentionPicker. */
@@ -254,6 +343,8 @@ export interface PickerRole {
 	role: string;
 	/** How many people it mentions. */
 	count: number;
+	/** Held only by people who aren't here: faded, with this beside it ("Not in room"). */
+	outside?: string;
 }
 
 /** An emoji a `:shortcode` can put in, in the MentionPicker. */
@@ -265,6 +356,40 @@ export interface PickerEmoji {
 	name: string;
 	/** A custom emoji's image, shown in place of `native`. */
 	image?: MediaSrc;
+}
+
+/**
+ * A command in the CommandReference and the composer's CommandCard: its words after `/`, its hint (what follows the
+ * name) and description, shown as written; `required`, what it fails without, each a word such as "reply" or
+ * "attachment", shown as "Required: reply, attachment"; `inRoom`, one that acts on the room it's sent in ("In this
+ * room"); `noRoom`, one that requires a room where there's none to name ("Needs a room", and not used); and
+ * `replaced`, one of apron-web's own that a command the server lists by the same name takes the place of, crossed out
+ * and saying so. A form (`emoji add`) is a command of its own.
+ */
+export interface ReferenceCommand {
+	name: string;
+	hint?: string;
+	description?: string;
+	required?: string[];
+	inRoom?: boolean;
+	noRoom?: boolean;
+	replaced?: boolean;
+}
+
+/**
+ * A command a `/` can name, in the MentionPicker, as the reference shows it, and the words its forms go on with (`add`
+ * and `remove` after `emoji`). `browse`: not a command, the row after them that opens every command (a
+ * CommandReference).
+ */
+export interface PickerCommand extends ReferenceCommand {
+	forms?: string[];
+	browse?: boolean;
+}
+
+/** A titled section of the CommandReference, such as the commands everyone can use. */
+export interface ReferenceSection {
+	title: string;
+	commands: ReferenceCommand[];
 }
 
 /** Someone in a MemberList (§4.2.1). */
@@ -280,6 +405,10 @@ export interface MemberListPerson {
 	roles?: string[];
 	/** Show `@user_id` after the name, where someone else has the same one (§3.3). */
 	handle?: boolean;
+	/** The host of the server a remote user comes from (`ext:remote`), in parentheses after the name. */
+	origin?: string;
+	/** With `origin`: a muted hint after the name, such as when they last wrote here ("5m ago"); `statusLabel` says it in words. */
+	hint?: string;
 	/** You: marked "(you)", and never offered for removal. */
 	you?: boolean;
 	/** A system identity (`~`, Appendix A.1): nothing is sent to it, so its menu offers no Direct message. */
@@ -315,6 +444,12 @@ export interface MessageCaps {
 	 * Saving it is an edit, which the server may refuse; the box goes back if it does.
 	 */
 	check?: boolean;
+	/**
+	 * Not connected: what asks the server and can't wait in the queue (starting a thread, removing a reply reference)
+	 * shows as it would, disabled, saying it's for when you're back online, rather than going away. Reacting, editing
+	 * and deleting are queued, and what stays here (Reply, Copy) works.
+	 */
+	waiting?: boolean;
 }
 
 /** Who sent a message, as its row shows them (§3.3): the kept user object, else the one it was posted under. */
@@ -324,6 +459,8 @@ export interface MessageSender {
 	name: string;
 	/** `@user_id` beside the name, set only where it tells people apart: another user shows under the same name. */
 	handle?: string;
+	/** The host of the server a remote user comes from (`ext:remote`), in parentheses after the name: "Sam (chat.example)". */
+	origin?: string;
 	/** Badges beside the name (never part of it); absent when there are none. */
 	roles?: string[];
 	/** An avatar this client will load (§4.8.6); without one, initials. */
@@ -340,11 +477,17 @@ export interface MessageReply {
 	/** The quoted message's `message_id`, to jump to. */
 	id?: string;
 	name?: string;
+	/** The host of the server its remote sender comes from (`ext:remote`), after the name: "Sam (chat.example)". */
+	origin?: string;
 	avatar?: MediaSrc;
 	hue?: number;
 	/** One line of its text (~120 chars, first line, no Markdown), mentions picked out. */
 	snippet?: (string | MessageMention)[];
 	deleted?: boolean;
+	/** Without an `id`: it isn't found yet, but is being looked for. */
+	loading?: boolean;
+	/** With its `id`: it isn't loaded, and following it looks for it. */
+	unloaded?: boolean;
 }
 
 /**
@@ -395,6 +538,8 @@ export interface MessageUpload {
 	progress?: number;
 	/** The write failed: why, where the sender's client knows, else just that it did. */
 	failed?: string | true;
+	/** The image on this device, as an object URL, shown until the server's copy arrives. */
+	preview?: string;
 }
 
 /** One of a message's embeds (§4.8), as its row lists it. */
@@ -425,8 +570,12 @@ export interface MessageView {
 	time?: string;
 	/** ALREADY SANITIZED markup of the text; absent when a message has none. `code` when it holds code blocks to decorate, `tasks` task list checkboxes. */
 	body?: { html: string; markdown?: boolean; code?: boolean; tasks?: boolean };
-	/** Who saved its text, by name, when someone other than its sender did (`ext:editors`): shown so their words don't read as the sender's. */
+	/** Who saved its text, by name, when someone other than its sender did (`ext:editors`): an amber edited dot that opens to "edited by Name", so their words don't read as the sender's. */
 	editedBy?: string;
+	/** Changed after it was posted (a snapshot later than its creation: a save, a file or output arriving, a move): a grey dot at the end of its last line that opens to "edited" when pointed at, or the message is focused or held. */
+	edited?: boolean;
+	/** Epoch ms of the edit, for the mark's tooltip. */
+	editedAt?: number;
 	reply?: MessageReply;
 	/** The messages, rooms and threads its links point to, as cards under its text; none on a tombstone. */
 	linkCards?: MessageLinkCard[];
@@ -455,6 +604,10 @@ export interface MessageView {
 	writing?: boolean;
 	/** Its text waits for its writer to start (an `append` embed without `url`, §4.8.5): a quiet Waiting to stream… after it. */
 	waiting?: boolean;
+	/** Your actions on it not yet confirmed, oldest first: marks at the end of its text line, each opening its menu (`on.pending`). */
+	pending?: readonly PendingMark[];
+	/** Its text (or its tombstone) is yours not yet confirmed (unsent, an edit, a delete): dimmed slightly. */
+	unconfirmed?: boolean;
 	caps?: MessageCaps;
 }
 
@@ -482,9 +635,11 @@ export interface MessageHandlers {
 	edit?: (view: MessageView) => void;
 	delete?: (view: MessageView) => void;
 	startThread?: (view: MessageView) => void;
+	/** A pending mark (`view.pending`) was pressed: open its menu beside it. */
+	pending?: (view: MessageView, id: string, anchor: HTMLElement) => void;
 	/** Copy the message's link; resolves whether it was copied, and Copy link says so for a moment. */
 	copyLink?: (view: MessageView) => Promise<boolean>;
-	/** Copy the message's text, offered in touch's menu, whose rows take no text selection; resolves whether it was copied. */
+	/** Copy text, under ⋯ below Copy link: the message's text as written (a markdown body's Markdown); resolves whether it was copied. */
 	copyText?: (view: MessageView) => Promise<boolean>;
 	/** In select mode: toggle this message, or with `range` fill the selection to it. */
 	select?: (view: MessageView, range: boolean) => void;
@@ -496,8 +651,10 @@ export interface MessageHandlers {
 	openRoom?: (roomId: string) => void;
 	/** A click outside select mode, such as on a mention or the sender: open their profile if it names someone, and say whether it did. */
 	openProfile?: (target: EventTarget | null) => boolean;
-	/** The reply's quote: go to the message it quotes. */
-	jump?: (messageId: string) => void;
+	/** The reply's (`view`'s) quote: go to the message it quotes, looking for it if it isn't loaded. */
+	jump?: (messageId: string, view: MessageView) => void;
+	/** A transient notice's ×: put it away. Offered only for notices that were never stored, which are gone on reload anyway. */
+	dismiss?: (view: MessageView) => void;
 	/** Decorate the code blocks in a body (highlighting; `copy` adds Copy buttons, on a notice). Runs again when the body changes. */
 	code?: (body: HTMLElement, copy: boolean) => void | (() => void);
 	/**
@@ -517,12 +674,14 @@ export interface MessageTestids {
 	reactions?: string;
 	chip?: string;
 	select?: string;
-	/** Its "edited by" line (`ext:editors`). */
-	editedBy?: string;
+	/** Its edited dot. */
+	edited?: string;
 	/** The Writing… of a message whose text is still arriving. */
 	writing?: string;
 	/** The Waiting to stream… of a message whose text waits for its writer. */
 	waiting?: string;
+	/** Each pending mark (`PendingMarks`). */
+	pending?: string;
 	/** Its read receipts (`seenBy`). */
 	receipts?: string;
 }
@@ -552,9 +711,9 @@ export interface MenuChoice {
 	choices?: MenuChoice[];
 }
 
-/** A ContextMenu's choice: a MenuChoice, led by an `icon` (a Lucide icon, or one that takes `size`) and `danger` for one that takes something away. */
+/** A ContextMenu's choice: a MenuChoice, led by an `icon` (a snippet drawing a 16px icon, hidden from assistive tech) and `danger` for one that takes something away. */
 export interface ContextMenuChoice extends MenuChoice {
-	icon?: Component<{ size?: number; 'aria-hidden'?: boolean | 'true' }>;
+	icon?: Snippet;
 	danger?: boolean;
 }
 
@@ -574,6 +733,8 @@ export interface Face {
 	status?: Presence | (string & {});
 	/** The status's words instead of its own. */
 	statusLabel?: string;
+	/** The host of the server a remote user comes from (`ext:remote`): a globe in place of the status, on a face shown alone. */
+	remote?: string;
 }
 
 /** Someone in a PeoplePicker's list of people to pick (PrivateRoomForm, AddMembersForm). */
@@ -679,6 +840,8 @@ export interface RecentBackend {
 	avatar?: MediaSrc;
 	/** Starred: kept at the top of the list until unstarred. */
 	starred?: boolean;
+	/** Picking it opens it in a new tab (Connect to another server…): a new-tab icon ends its row. */
+	newTab?: boolean;
 }
 
 /** The server in the connect screen's Server field, once it has answered: how it shows itself (§3.1), beside its address. */
@@ -696,12 +859,26 @@ export interface Shortcut {
 	label: string;
 	/** Where it works, when not everywhere, such as "In an empty composer". */
 	where?: string;
-	/** Its keys: each alternative a combination pressed together, each key as written on it (`['⌘', 'F']`, `['Esc']`). */
+	/** Its keys: each alternative a combination pressed together, each key as written on it (`['⌘', 'K']`, `['Esc']`). */
 	keys: string[][];
 }
 
 /** A titled group of KeyboardShortcuts' shortcuts, such as those of the composer. */
 export interface ShortcutGroup {
 	title: string;
+	/** Where all of its shortcuts work, when not everywhere, such as "On a message": said once, under the title. */
+	where?: string;
 	shortcuts: Shortcut[];
+}
+
+/**
+ * How a room or thread is shared with other servers (`ext:remote`): its words ("Shared host · with b.example", "Shared
+ * remote · hosted by a.example"), a longer line for a tooltip, and whether it lives on another server (`remote`, a
+ * mirror room) rather than this one, which shares it out. Rows draw a globe for it: outlined for a room hosted here,
+ * shaded for a remote one.
+ */
+export interface Federation {
+	text: string;
+	title: string;
+	remote: boolean;
 }

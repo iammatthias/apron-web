@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { ClassValue } from 'svelte/elements';
+	import { composing } from './compose';
 
 	/** A label, the field and its hint, with no root of their own. */
 	interface Props {
@@ -54,6 +55,8 @@
 	}
 
 	function keydown(event: KeyboardEvent): void {
+		// Enter or an arrow that an input method is using confirms or picks its text, not a font.
+		if (composing(event)) return;
 		if (event.key === 'Escape' && open) {
 			event.preventDefault();
 			open = false;
@@ -107,7 +110,7 @@
 			{:else if fontState === 'denied'}
 				<p class="ap-font-status">Font access denied. Allow it in browser site settings, or type a name.</p>
 			{:else if fontState === 'error'}
-				<p class="ap-font-status">Couldn’t load fonts. You can still type a name.</p>
+				<p class="ap-font-status">Unable to load fonts. You can still type a name.</p>
 				<button class="ap-font-load" type="button" onmousedown={(event) => event.preventDefault()} onclick={onloadfonts}>Try again</button>
 			{:else if fontState === 'empty'}
 				<p class="ap-font-status">No installed font names are available.</p>

@@ -1,7 +1,8 @@
 <script lang="ts">
+	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Star from '@lucide/svelte/icons/star';
 	import X from '@lucide/svelte/icons/x';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import type { ClassValue } from 'svelte/elements';
 	import type { RecentBackend } from './types';
 	import { initials } from './util';
@@ -26,6 +27,15 @@
 		/** Classes for the page, added to its own. */
 		class?: ClassValue;
 	}
+	const FEW = 4;
+	let all = $state(false);
+	/** Show N more goes once pressed: focus moves to the first row it showed, not back to the top of the page. */
+	async function showAll(event: MouseEvent): Promise<void> {
+		const group = (event.currentTarget as HTMLElement).closest('[role="group"]');
+		all = true;
+		await tick();
+		group?.querySelectorAll<HTMLElement>('.ap-connect-recent-item')[FEW]?.focus();
+	}
 	let { children, recent, onpickrecent, onstarrecent, onforgetrecent, busy = false, page = false, class: className }: Props = $props();
 </script>
 
@@ -35,7 +45,7 @@
 	{#if recent && recent.length > 0}
 		<div class="ap-connect-recent" role="group" aria-label="Recent servers">
 			<span class="ap-fieldlabel">Recent</span>
-			{#each recent as r (r.url)}
+			{#each all ? recent : recent.slice(0, FEW) as r (r.url)}
 				{@const name = r.label || r.url}
 				<div class="ap-connect-recent-row">
 					<button class="ap-connect-recent-item" type="button" disabled={busy} onclick={() => onpickrecent?.(r)}>
@@ -44,6 +54,7 @@
 							<span class="ap-room-name">{name}</span>
 							<span class="ap-room-topic ap-connect-address">{r.url}</span>
 						</span>
+						{#if r.newTab}<span class="ap-connect-recent-newtab" role="img" aria-label="Opens in a new tab"><ExternalLink class="ap-icon" aria-hidden="true" /></span>{/if}
 					</button>
 					{#if onstarrecent}
 						<button type="button" class={['ap-iconbtn', 'ap-connect-recent-star', r.starred && 'ap-connect-recent-starred']} aria-pressed={Boolean(r.starred)} aria-label="Star {name}" title={r.starred ? 'Unstar: let it drop off the list in time' : 'Star: keep it at the top of the list'} disabled={busy} onclick={() => onstarrecent(r, !r.starred)}><Star size={16} aria-hidden="true" /></button>
@@ -53,6 +64,7 @@
 					{/if}
 				</div>
 			{/each}
+			{#if !all && recent.length > FEW}<button class="ap-link ap-connect-recent-more" type="button" onclick={showAll}>Show {recent.length - FEW} more</button>{/if}
 		</div>
 	{/if}
 </div>

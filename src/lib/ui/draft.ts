@@ -104,6 +104,8 @@ export interface Collapsed {
 const WORD = /[A-Za-z0-9_]/;
 /** An `@` or `#` right after one of these is text (Appendix A.3). */
 const BEFORE_ID = /[A-Za-z0-9]/;
+/** What `collapseMentions` looks at in text: a backtick (code), an `@` or a `#`. Global, for its `lastIndex`. */
+const MARKS = /[`@#]/g;
 
 /**
  * Turns a typed `@user_id` or `@name` into a chip once it is finished: an
@@ -138,6 +140,12 @@ export function collapseMentions(parts: DraftPart[], people: MentionPerson[], op
 		let last = 0;
 		let at = 0;
 		while (at < part.length) {
+			// Only a code span's backticks, an `@` or a `#` start anything: the text between is passed over at once, not a
+			// character at a time, which on every key would be the whole draft.
+			MARKS.lastIndex = at;
+			const mark = MARKS.exec(part);
+			if (!mark) break;
+			at = mark.index;
 			const char = part[at];
 			if (char === '`') {
 				let run = 1;
@@ -391,12 +399,17 @@ const LINE_OPENING = /^[ \t]*(?:>[ \t]?)*[ \t]*$/;
 /** A line opening or closing a fenced code block, under any indentation and quotes. */
 const FENCE = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:```|~~~)/;
 
-/** Whether the line starting at `from` is inside a fenced code block, counting the fences on the lines before it. */
-export function fencedAt(text: string, from: number): boolean {
+/**
+ * Whether the line starting at `from` is inside a fenced code block, counting the fences on the lines before it. With
+ * `depth`, only fences quoted less deeply than that count (`>` fewer times): a code block inside a quote at that depth
+ * is the quote's own text, its lines quoted like any other.
+ */
+export function fencedAt(text: string, from: number, depth = Infinity): boolean {
 	let fenced = false;
 	for (let at = 0; at < from; ) {
 		const end = text.indexOf('\n', at);
-		if (FENCE.test(text.slice(at, end < 0 ? text.length : end))) fenced = !fenced;
+		const line = text.slice(at, end < 0 ? text.length : end);
+		if (FENCE.test(line) && (depth === Infinity || (line.match(/^[ \t]*(?:>[ \t]?)*/)![0].match(/>/g)?.length ?? 0) < depth)) fenced = !fenced;
 		if (end < 0) break;
 		at = end + 1;
 	}

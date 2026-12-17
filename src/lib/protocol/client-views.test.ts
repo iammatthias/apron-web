@@ -1,8 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { bioOf, cleanBio, keepsBio, MAX_BIO_CHARS, mediaLimit, peopleTitle, serverLook, serverMedia, serverSettings, yourPermissions } from './client-views';
-import type { ServerParams } from './types';
+import { addressHost, bioOf, cleanBio, hasRemote, keepsBio, MAX_BIO_CHARS, MAX_LABEL_CHARS, mediaLimit, parseLabels, parseServerParams, peopleTitle, remoteOf, roomRemoteOf, serverLook, serverMedia, serverSettings, yourPermissions } from './client-views';
+import type { Identity, JsonValue, ServerParams } from './types';
 
-const server = (capabilities: string[], ext?: ServerParams['ext']): ServerParams => ({ apron: 10, capabilities, auth: ['guest'], ...(ext ? { ext } : {}) });
+const server = (capabilities: string[], ext?: ServerParams['ext']): ServerParams => ({ apron: 11, capabilities, auth: ['guest'], ...(ext ? { ext } : {}) });
+
+describe('labels (§3.2)', () => {
+	it('keeps a label for each scheme that has a string, known or not, and drops the rest', () => {
+		expect(parseLabels({ external: 'Acme SSO', token: 'Invite code', 'ext:smartcard': 'Smartcard', email: 3, guest: null, webauthn: ['Passkey'] })).toEqual({ external: 'Acme SSO', token: 'Invite code', 'ext:smartcard': 'Smartcard' });
+		for (const value of [undefined, null, 'Acme SSO', ['Acme SSO'], 64, {}, { external: 1 }, { external: '   ' }]) expect(parseLabels(value)).toBeUndefined();
+	});
+
+	it('keeps a label as plain text on one line: trimmed, line breaks as spaces, no control or bidi characters', () => {
+		expect(parseLabels({ external: '  Acme\n\tSSO \r\n' })).toEqual({ external: 'Acme SSO' });
+		expect(parseLabels({ external: 'Acme\u202E OSS\u0007' })).toEqual({ external: 'Acme OSS' });
+		// Markup is text: shown as written, never rendered.
+		expect(parseLabels({ external: '<b>Acme</b> *SSO*' })).toEqual({ external: '<b>Acme</b> *SSO*' });
+	});
+
+	it('cuts a label to 64 characters, counting an emoji as one', () => {
+		const at = 'a'.repeat(MAX_LABEL_CHARS);
+		expect(parseLabels({ external: at })?.external).toBe(at);
+		expect(parseLabels({ external: `${at}b` })?.external).toBe(at);
+		const emoji = `${'a'.repeat(MAX_LABEL_CHARS - 1)}🔑🔑`;
+		expect(parseLabels({ external: emoji })?.external).toBe(`${'a'.repeat(MAX_LABEL_CHARS - 1)}🔑`);
+	});
+
+	it('keeps a key such as __proto__ as a key, and lends no inherited one', () => {
+		const labels = parseLabels(JSON.parse('{"__proto__": "Odd", "external": "Acme SSO"}'))!;
+		expect(Object.getPrototypeOf(labels)).toBeNull();
+		expect(Object.hasOwn(labels, '__proto__')).toBe(true);
+		expect(labels.__proto__).toBe('Odd');
+		expect(labels.constructor).toBeUndefined();
+	});
+
+	it('comes with the server frame, only where it has a label', () => {
+		expect(parseServerParams({ apron: 11, auth: ['external'], labels: { external: ' Acme SSO ' } })?.labels).toEqual({ external: 'Acme SSO' });
+		expect(parseServerParams({ apron: 11, auth: ['external'], labels: { external: 7 } })).not.toHaveProperty('labels');
+		expect(parseServerParams({ apron: 11, auth: ['external'] })).not.toHaveProperty('labels');
+	});
+});
 
 describe('serverMedia (ext:media)', () => {
 	const media = {
@@ -79,21 +115,21 @@ describe('serverSettings (ext:settings)', () => {
 
 describe('serverLook (§3.1)', () => {
 	it('reads title, description and avatar as strings, the avatar only from where avatars load (§4.8.6)', () => {
-		const frame = { apron: 10, auth: ['guest'], title: '  Work chat ', description: 'Where **we** talk.', avatar: 'https://cdn.example/icon.png' };
+		const frame = { apron: 11, auth: ['guest'], title: '  Work chat ', description: 'Where **we** talk.', avatar: 'https://cdn.example/icon.png' };
 		expect(serverLook(frame, 'wss://chat.example/ws')).toEqual({ title: 'Work chat', description: 'Where **we** talk.', avatar: 'https://cdn.example/icon.png' });
 		expect(serverLook({ ...frame, avatar: '/icon.png' }, 'wss://chat.example/ws').avatar).toBeUndefined();
 		expect(serverLook({ ...frame, avatar: 'https://chat.example/icon.svg' }, 'wss://chat.example/ws').avatar).toBe('https://chat.example/icon.svg');
 		expect(serverLook({ ...frame, avatar: 'http://chat.example/icon.png' }, 'wss://chat.example/ws').avatar).toBeUndefined();
 		expect(serverLook({ ...frame, avatar: 'javascript:alert(1)' }, 'wss://chat.example/ws').avatar).toBeUndefined();
-		expect(serverLook({ apron: 10, auth: [], title: ' ', description: 7 } as never, 'wss://chat.example/')).toEqual({});
+		expect(serverLook({ apron: 11, auth: [], title: ' ', description: 7 } as never, 'wss://chat.example/')).toEqual({});
 		expect(serverLook(undefined, undefined)).toEqual({});
 	});
 
 	it('shows the title and description without bidi embeddings and overrides (§3.5.2), the frame kept as sent', () => {
-		const frame = { apron: 10, auth: ['guest'], title: 'Mock\u202E Chat', description: 'Where\u202A **we** talk.' };
+		const frame = { apron: 11, auth: ['guest'], title: 'Mock\u202E Chat', description: 'Where\u202A **we** talk.' };
 		expect(serverLook(frame, 'wss://chat.example/')).toEqual({ title: 'Mock Chat', description: 'Where **we** talk.' });
 		expect(frame.title).toBe('Mock\u202E Chat');
-		expect(serverLook({ apron: 10, auth: [], title: '\u202E' }, 'wss://chat.example/')).toEqual({});
+		expect(serverLook({ apron: 11, auth: [], title: '\u202E' }, 'wss://chat.example/')).toEqual({});
 	});
 });
 
@@ -152,5 +188,56 @@ describe('bios (ext:bio)', () => {
 	it('are cleaned as plain text before they show or go (cleanPlainText)', () => {
 		expect(cleanBio('evil\u202Egnp.exe\n\n\n\nok\u0000')).toBe('evilgnp.exe\n\nok');
 		expect(bioOf({ user_id: 'ada', ext: { bio: '\u202E\u0000 ' } })).toBeUndefined();
+	});
+});
+
+describe('remote users (ext:remote)', () => {
+	const remote = (value: JsonValue): Identity => ({ user_id: 'carol@a.example', name: 'Carol', ext: { remote: value } });
+
+	it('reads the host of the server or network a remote user or a link is from, only from ext.remote', () => {
+		expect(remoteOf(remote({ server: 'wss://a.example/ws', user_id: 'carol' }))).toEqual({ host: 'a.example', link: false });
+		expect(remoteOf(remote({ server: 'ws://127.0.0.1:8190/ws', user_id: 'carol' }))).toEqual({ host: '127.0.0.1:8190', link: false });
+		// A bridged network's user: its host, without the scheme's own port; whatever link relayed them (`via`).
+		expect(remoteOf(remote({ server: 'ircs://irc.libera.chat:6697', via: 'wss://b.example/ws', user_id: 'kim' }))).toEqual({ host: 'irc.libera.chat', link: false });
+		expect(remoteOf(remote({ server: 'irc://irc.example:6697', user_id: 'kim' }))).toEqual({ host: 'irc.example:6697', link: false });
+		expect(remoteOf(remote({ server: 'https://slack.com', user_id: 'U123' }))).toEqual({ host: 'slack.com', link: false });
+		// A link writes for the server: no user_id of its own there.
+		expect(remoteOf(remote({ server: 'wss://a.example/ws' }))).toEqual({ host: 'a.example', link: true });
+		expect(remoteOf(remote({ server: 'wss://a.example/ws', user_id: '' }))).toEqual({ host: 'a.example', link: true });
+	});
+
+	it('takes nobody as remote for an ID that only looks like one, or a server with no host', () => {
+		expect(remoteOf({ user_id: 'carol@a.example', name: 'Carol' } as Identity)).toBeUndefined();
+		expect(remoteOf(remote('wss://a.example/ws'))).toBeUndefined();
+		expect(remoteOf(remote({ user_id: 'carol' }))).toBeUndefined();
+		expect(remoteOf(remote({ via: 'wss://a.example/ws', user_id: 'carol' }))).toBeUndefined();
+		expect(remoteOf(remote({ server: 'mailto:carol@a.example', user_id: 'carol' }))).toBeUndefined();
+		expect(remoteOf(remote({ server: 'not a url', user_id: 'carol' }))).toBeUndefined();
+		expect(remoteOf(remote({ server: 42, user_id: 'carol' }))).toBeUndefined();
+		expect(remoteOf(undefined)).toBeUndefined();
+	});
+
+	it('reads a room’s remote: hosted by its server, shared with its links’ hosts, each once', () => {
+		const room = (value: JsonValue) => ({ ext: { remote: value } });
+		expect(roomRemoteOf(room({ links: ['wss://b.example/ws', 'ircs://irc.libera.chat:6697', 'wss://b.example/other'] }))).toEqual({ sharedWith: ['b.example', 'irc.libera.chat'] });
+		expect(roomRemoteOf(room({ server: 'wss://a.example/ws', via: 'wss://b.example/ws', room_id: 'ops' }))).toEqual({ hostedBy: 'a.example', sharedWith: [] });
+		expect(roomRemoteOf(room({ server: 'wss://a.example/ws', room_id: 'ops', links: ['wss://c.example/ws'] }))).toEqual({ hostedBy: 'a.example', sharedWith: ['c.example'] });
+		expect(roomRemoteOf(room({ links: [42, 'nothing'] }))).toBeUndefined();
+		expect(roomRemoteOf(room({ links: 'wss://b.example/ws' }))).toBeUndefined();
+		expect(roomRemoteOf({})).toBeUndefined();
+		expect(roomRemoteOf(undefined)).toBeUndefined();
+	});
+
+	it('takes the host of an address, with a port only where it isn’t the scheme’s own', () => {
+		expect(['wss://a.example:443/ws', 'ws://a.example:8190/', 'ircs://irc.libera.chat:6697', 'irc://irc.libera.chat:6667', 'ircs://irc.libera.chat', 'https://slack.com'].map(addressHost))
+			.toEqual(['a.example', 'a.example:8190', 'irc.libera.chat', 'irc.libera.chat', 'irc.libera.chat', 'slack.com']);
+		expect([undefined, '', 'a.example', 'mailto:x@a.example', 7].map(addressHost)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+	});
+
+	it('is used only while the server advertises the capability', () => {
+		const server = (capabilities: string[]): ServerParams => ({ apron: 10, auth: ['guest'], capabilities });
+		expect(hasRemote(server(['ext:remote']))).toBe(true);
+		expect(hasRemote(server(['ext']))).toBe(false);
+		expect(hasRemote(undefined)).toBe(false);
 	});
 });

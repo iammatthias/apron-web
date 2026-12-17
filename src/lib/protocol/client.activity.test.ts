@@ -35,7 +35,7 @@ describe('typing', () => {
 
 	/** Replaces the server frame, advertising capability `activity`. */
 	function advertiseActivity(socket = latest()): void {
-		socket.receive({ method: 'server', params: { apron: 10, agent: 'fake', auth: ['guest'], capabilities: ['activity'] } });
+		socket.receive({ method: 'server', params: { apron: 11, agent: 'fake', auth: ['guest'], capabilities: ['activity'] } });
 	}
 
 	it('bounds typing traffic while refreshing it before expiry, and lets a sent message end it without another frame', () => {
@@ -59,6 +59,19 @@ describe('typing', () => {
 		client.send('lobby', 'hello').promise.catch(() => undefined);
 		client.sendTyping('lobby', false);
 		expect(typing()).toHaveLength(4);
+		// A stop goes while the indicator may still show, past the refresh interval.
+		client.sendTyping('lobby', true);
+		expect(typing()).toHaveLength(5);
+		vi.advanceTimersByTime(14_000);
+		client.sendTyping('lobby', false);
+		expect(typing()).toHaveLength(6);
+		expect(typing().at(-1)?.params).toEqual({ room_id: 'lobby', typing: 0 });
+		// An indicator that ran out by itself needs no stop: it would only spend the server's typing allowance.
+		client.sendTyping('lobby', true);
+		expect(typing()).toHaveLength(7);
+		vi.advanceTimersByTime(15_000);
+		client.sendTyping('lobby', false);
+		expect(typing()).toHaveLength(7);
 	});
 
 	it('sends no typing to a server without cap activity', () => {
@@ -198,6 +211,32 @@ describe('read cursors', () => {
 		expect(reads(first)).toEqual(['31', '32']);
 		expect(reads(second)).toEqual(['33']);
 		started.client.stop();
+	});
+
+	it('sends what was read while the connection was away once signed in again, the furthest only', async () => {
+		const first = latest();
+		await first.greet(['history', 'rooms', 'activity'], { ...account, room: { room_id: 'general', log_id: '10', title: 'General', latest_log_id: '10', history_log_id: '10' } });
+		await first.reply('history', { more: false, latest_log_id: '10', history_log_id: '10' });
+		const reads = (peer: FakeSocket) => peer.sent.filter((frame) => frame.method === 'activity').map((frame) => frame.params);
+		first.drop();
+		// Read offline, or while reconnecting: nothing to send it on, so it waits; an earlier one changes nothing.
+		client.markRead('general', '33');
+		client.markRead('general', '35');
+		client.markRead('general', '34');
+		client.markRead('lobby', '40');
+		const second = await nextSocket(first);
+		await second.greet(['history', 'rooms', 'activity'], { ...account, room: { room_id: 'general', log_id: '10', title: 'General', latest_log_id: '10', history_log_id: '10' } });
+		expect(reads(second)).toEqual([{ room_id: 'general', read_message_id: '35' }, { room_id: 'lobby', read_message_id: '40' }]);
+	});
+
+	it('holds no read cursor while away for a server that kept none when last connected', async () => {
+		const first = latest();
+		await first.greet(['history', 'rooms'], { ...account, room: { room_id: 'general', log_id: '10', title: 'General', latest_log_id: '10', history_log_id: '10' } });
+		first.drop();
+		client.markRead('general', '33');
+		const second = await nextSocket(first);
+		await second.greet(['history', 'rooms', 'activity'], { ...account, room: { room_id: 'general', log_id: '10', title: 'General', latest_log_id: '10', history_log_id: '10' } });
+		expect(second.sent.filter((frame) => frame.method === 'activity')).toEqual([]);
 	});
 
 	it('drops the read cursors waiting when another identity signs in', async () => {

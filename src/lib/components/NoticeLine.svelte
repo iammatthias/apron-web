@@ -20,10 +20,10 @@
 	 * server-wide notice for a room you haven't joined), it is not stored, and
 	 * it is gone on reload. The design system's Message draws it as a scoped
 	 * notice: a card titled by its sender, dashed when it was only for you; code
-	 * blocks in it get a Copy button, and in one only for you, sign-in links get
-	 * Show QR code.
+	 * blocks in it get a Copy button, in one only for you, sign-in links get
+	 * Show QR code, and its × puts it away (`ondismiss`).
 	 */
-	let { notice, onopenroom }: { notice: Notice; onopenroom: (roomId: string) => void } = $props();
+	let { notice, onopenroom, ondismiss }: { notice: Notice; onopenroom: (roomId: string) => void; ondismiss: (notice: Notice) => void } = $props();
 
 	/** The sign-in link whose QR code is showing, until its dialog closes. */
 	let qrHref = $state<string | undefined>();
@@ -34,7 +34,8 @@
 		code: (body, copy) => {
 			if (systemScope(notice.from.user_id) === 'private') offerSignInQr(body, (href) => (qrHref = href));
 			return decorateCode(body, copy);
-		}
+		},
+		dismiss: () => ondismiss(notice)
 	};
 </script>
 

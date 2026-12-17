@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it';
 import { emojiKeySegments } from './custom-emoji';
 import { withoutBidiOverrides } from './plain-text';
 import { canSanitize, NOWHERE, sanitizeHtml, type MediaCheck } from './sanitize';
+import { SPOILER, SPOILER_LABEL, SPOILER_TEXT } from './spoiler';
 
 /**
  * A body's `markdown` format is CommonMark (§3.5). This renders CommonMark
@@ -56,6 +57,96 @@ md.core.ruler.after('inline', 'task_lists', (state) => {
 		}
 	}
 });
+/**
+ * A link whose text isn't simply where it goes, drawn in a colour of its own: one written `[label](href)` (even when
+ * its label is its URL), and one written as its URL whose host reads otherwise (`hostMisleads`). An autolink
+ * (`<https://…>`) and a bare URL show where they go, so they stay plain links.
+ */
+const LABELLED = 'ap-link-labelled';
+
+md.core.ruler.push('link_class', (state) => {
+	for (const block of state.tokens) {
+		for (const token of block.children ?? []) {
+			if (token.type === 'link_open' && (token.markup !== 'autolink' || hostMisleads(String(token.attrGet('href') ?? '')))) token.attrJoin('class', LABELLED);
+		}
+	}
+});
+
+/**
+ * Whether a URL's host reads otherwise than where it goes: an internationalized one, which is sent as punycode
+ * (`xn--…`) and can pass letter for letter for another (`yоutube.com` with a Cyrillic `о`), whether written in
+ * Unicode or as punycode; or one with a user name in front of it (`https://bank.example@evil.example`).
+ * markdown-it gives an autolink's `href` its host in punycode, and shows it in Unicode.
+ */
+function hostMisleads(url: string): boolean {
+	const host = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1] ?? /^mailto:[^?]*@([^?]*)/i.exec(url)?.[1];
+	return host !== undefined && (host.includes('@') || /[^\x00-\x7f]|(?:^|\.)xn--/i.test(host));
+}
+
+/**
+ * Spoilers: `||text||` hides its text until it is clicked (`$lib/ui/spoilers`). Their delimiters follow strikethrough's
+ * (`~~`), whose rules these are with `|` for `~`: they nest with emphasis and each other, a run of four is two, and
+ * an odd run leaves one `|` as text. `a || b`, flanked by spaces, is no spoiler. Inline only, so a table cell needs
+ * its bars escaped (`\|\|`), as any `|` in one does.
+ */
+const BAR = 0x7c;
+/** The text rule's terminators (markdown-it's `isTerminatorChar`), with `|`, which markdown-it otherwise reads as text. */
+const TEXT_END = /[\n!#$%&*+\-:<=>@[\\\]^_`{}~|]/g;
+
+md.inline.ruler.at('text', (state, silent) => {
+	TEXT_END.lastIndex = state.pos;
+	const end = Math.min(TEXT_END.exec(state.src)?.index ?? state.posMax, state.posMax);
+	if (end === state.pos) return false;
+	if (!silent) state.pending += state.src.slice(state.pos, end);
+	state.pos = end;
+	return true;
+});
+
+md.inline.ruler.before('emphasis', 'spoiler', (state, silent) => {
+	if (silent || state.src.charCodeAt(state.pos) !== BAR) return false;
+	const scanned = state.scanDelims(state.pos, true);
+	let length = scanned.length;
+	if (length < 2) return false;
+	if (length % 2) {
+		state.push('text', '', 0).content = '|';
+		length -= 1;
+	}
+	for (let index = 0; index < length; index += 2) {
+		state.push('text', '', 0).content = '||';
+		state.delimiters.push({ marker: BAR, length: 0, token: state.tokens.length - 1, end: -1, open: scanned.can_open, close: scanned.can_close });
+	}
+	state.pos += scanned.length;
+	return true;
+});
+
+type InlineState = Parameters<Parameters<typeof md.inline.ruler2.push>[1]>[0];
+
+/** The pairs `balance_pairs` matched, as a spoiler's span; a lone `|` before a close moves after it, as `~` does. */
+function pairSpoilers(state: InlineState, delimiters: InlineState['delimiters']): void {
+	const lone: number[] = [];
+	for (const start of delimiters) {
+		if (start.marker !== BAR || start.end === -1) continue;
+		const end = delimiters[start.end];
+		Object.assign(state.tokens[start.token], { type: 'spoiler_open', tag: 'span', nesting: 1, markup: '||', content: '' });
+		state.tokens[start.token].attrs = [['class', SPOILER], ['tabindex', '0'], ['role', 'button'], ['aria-label', SPOILER_LABEL], ['title', SPOILER_LABEL]];
+		Object.assign(state.tokens[end.token], { type: 'spoiler_close', tag: 'span', nesting: -1, markup: '||', content: '' });
+		const before = state.tokens[end.token - 1];
+		if (before.type === 'text' && before.content === '|') lone.push(end.token - 1);
+	}
+	for (let at = lone.pop(); at !== undefined; at = lone.pop()) {
+		let last = at + 1;
+		while (last < state.tokens.length && state.tokens[last].type === 'spoiler_close') last += 1;
+		last -= 1;
+		if (at !== last) [state.tokens[at], state.tokens[last]] = [state.tokens[last], state.tokens[at]];
+	}
+}
+
+md.inline.ruler2.before('emphasis', 'spoiler', (state) => {
+	pairSpoilers(state, state.delimiters);
+	for (const meta of state.tokens_meta) if (meta?.delimiters) pairSpoilers(state, meta.delimiters);
+	return false;
+});
+
 /** Whether Markdown holds a task list item that renders as a checkbox (`task_lists`): parsed as it would render. */
 export function hasTaskItems(source: string): boolean {
 	return md.parse(withoutBidiOverrides(source), {}).some((token) => token.type === 'list_item_open' && String(token.attrGet('class') ?? '').split(' ').includes('ap-task-item'));
@@ -83,8 +174,11 @@ export type RoleMentionTarget = { kind: 'role'; id: string };
 /** `shared` marks a user whose display name another known user also shows under, so their ID shows beside it. */
 export type MentionTarget = { kind: 'user'; id: string; name: string; me?: boolean; shared?: boolean } | RoomMentionTarget | RoleMentionTarget;
 
-/** Looks an `@id` up; only a user answers it. A resolver may also answer rooms, for `#id` without a `RoomMentionResolver`. */
-export type MentionResolver = (id: string) => MentionTarget | undefined;
+/**
+ * Looks an `@id` up; only a user answers it. A resolver may also answer rooms, for `#id` without a `RoomMentionResolver`.
+ * `roles: false`: an `@&role` names no role here, as in text written on another server (`ext:remote`), and stays text.
+ */
+export type MentionResolver = ((id: string) => MentionTarget | undefined) & { readonly roles?: false };
 /** Resolves a `#room_id`. */
 export type RoomMentionResolver = (id: string) => RoomMentionTarget | undefined;
 
@@ -127,6 +221,8 @@ export interface MentionPerson {
 	me?: boolean;
 	/** Their roles (§3.3.4), for `@&role` mentions. */
 	roles?: string[];
+	/** Not in the room or thread: the picker offers them after those who are, once something is typed, and fades them. */
+	outside?: boolean;
 }
 
 /**
@@ -194,6 +290,18 @@ function markdown(source: string): string {
 }
 
 /**
+ * The roles `@&role` names in `text` as written, once each in order: a quick scan, without rendering it, so it also
+ * finds those in code or links, which `markdownRoles` leaves out. For telling, as text is typed, whether the roles it
+ * names changed.
+ */
+export function writtenRoles(text: string): string[] {
+	if (!text.includes('@&')) return [];
+	const roles = new Set<string>();
+	for (const match of text.matchAll(MENTION)) if (match[1] !== undefined) roles.add(match[1]);
+	return [...roles];
+}
+
+/**
  * The roles a markdown body mentions (`@&role`, Appendix A.3) where it renders them: outside code and links, as
  * `linkText` skips them. Once each, in order. A role typed whole counts though no chip names it.
  */
@@ -224,6 +332,24 @@ export function renderMarkdown(text: string, resolve?: MentionResolver, resolveR
 	return sanitizeHtml(linkText(markdown(source), resolve, resolveRoom, resolveLink, resolveEmoji), 'message', media);
 }
 
+/** A link with a scheme or a host of its own (`https:`, `mailto:`, `//host`): one a file read away from where it lives can follow. */
+const PLACED = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+/**
+ * A Markdown file as HTML (an upload the document viewer shows): rendered and sanitized as a message body is, but a
+ * file isn't a message, so `@names`, `#rooms` and `:emoji:` stay as written. Its links: one to a heading in it
+ * (`#install`) stays, for the viewer to follow; one relative to where the file lives (`./setup.md`, `/docs`) has
+ * nowhere to lead from here, so its text stays and the link goes. Kept in neither cache: a file is opened seldom and
+ * can be as large as the viewer reads (a megabyte), which the caches, sized for messages, would hold long after.
+ */
+export function renderDocument(source: string, media: MediaCheck): string {
+	const text = withoutBidiOverrides(source);
+	if (!canSanitize) return linkifyText(escapeHtml(text));
+	// markdown-it writes each link as `<a href="…">` (a title after), never one inside another.
+	const html = md.render(text).replace(/<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (link, href: string, inner: string) => (PLACED.test(href) || href.startsWith('#') ? link : inner));
+	return sanitizeHtml(linkText(html), 'message', media, false);
+}
+
 /** A plain body as HTML: escaped, with bare links and mentions linked. Line breaks are kept by CSS (`pre-wrap`). */
 export function renderPlain(source: string, resolve?: MentionResolver, resolveRoom?: RoomMentionResolver, resolveLink?: LinkResolver, resolveEmoji?: EmojiResolver, media: MediaCheck = NOWHERE): string {
 	const html = linkifyText(escapeHtml(withoutBidiOverrides(source)), resolve, resolveRoom, false, resolveLink, resolveEmoji);
@@ -247,14 +373,29 @@ export function renderBio(source: string): string {
  * breaks) and entities decoded. The result is text, never markup.
  */
 export function markdownText(source: string): string {
-	return unescapeHtml(markdown(withoutBidiOverrides(source))
+	return unescapeHtml(hideSpoilers(markdown(withoutBidiOverrides(source)))
 		.replace(/<br\s*\/?>|<\/(?:p|li|h[1-6]|pre|blockquote|tr)>/gi, '\n')
 		.replace(/<[^>]*>/g, ''))
 		.replace(/\n{2,}/g, '\n')
 		.trim();
 }
 
-function escapeHtml(value: string): string {
+/** Rendered markup with each spoiler, nested ones and all, as `SPOILER_TEXT`. Markdown writes no other `span`. */
+function hideSpoilers(html: string): string {
+	if (!html.includes(`<span class="${SPOILER}"`)) return html;
+	let depth = 0;
+	return html.replace(new RegExp(`<span class="${SPOILER}"[^>]*>|</span>|[^<]+|<[^>]*>`, 'g'), (part) => {
+		if (part.startsWith('<span')) return depth++ ? '' : SPOILER_TEXT;
+		if (part === '</span>') {
+			depth = Math.max(0, depth - 1);
+			return '';
+		}
+		return depth ? '' : part;
+	});
+}
+
+/** Text as markup holds it, in an element or a double-quoted attribute. */
+export function escapeHtml(value: string): string {
 	return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
@@ -289,7 +430,8 @@ export function mentionClass({ target, hash }: Mention): string {
 function mentionChip(mention: Mention): string {
 	const { target } = mention;
 	const label = escapeHtml(mentionLabel(mention));
-	const className = mentionClass(mention);
+	// A chip in text (apron.css: .ap-chip); the composer draws its own with mentionClass alone.
+	const className = `ap-chip ${mentionClass(mention)}`;
 	if (target.kind === 'role') return `<span class="${className}" title="${escapeHtml(roleMentionTip(target.id))}">${label}</span>`;
 	if (target.kind === 'room') {
 		return `<button type="button" class="${className}" data-room-id="${escapeHtml(target.id)}" title="Open ${escapeHtml(target.title)}${target.untitled ? ` (#${escapeHtml(target.id)})` : ''}">${label}</button>`;
@@ -356,7 +498,7 @@ function linkifyText(text: string, resolve?: MentionResolver, resolveRoom?: Room
 		}
 		if (!(webOnly ? /^https?:\/\/[^/?#]/i : /^(?:https?:\/\/[^/?#]|apron:\?.)/i).test(url)) continue;
 		out += chipText(emojiText(text.slice(index, match.index)), resolve, resolveRoom, resolveEmoji);
-		out += (resolveLink && linkChip(url, resolveLink)) || `<a href="${url}"${LINK_ATTRS}>${url}</a>`;
+		out += (resolveLink && linkChip(url, resolveLink)) || `<a href="${url}"${hostMisleads(unescapeHtml(url)) ? ` class="${LABELLED}"` : ''}${LINK_ATTRS}>${url}</a>`;
 		index = match.index + url.length;
 	}
 	return out + chipText(emojiText(text.slice(index)), resolve, resolveRoom, resolveEmoji);
@@ -370,8 +512,8 @@ function linkChip(href: string, resolveLink: LinkResolver): string | undefined {
 	const chip = resolveLink(unescapeHtml(href));
 	if (!chip) return undefined;
 	// A user's reads as a user mention; the rest on this server as a room mention, with their kind's icon in front; another server's as neither.
-	const className = chip.elsewhere ? 'ap-linkchip ap-linkchip-elsewhere'
-		: chip.kind === 'user' ? 'ap-mention ap-linkchip' : `ap-mention ap-mention-room ap-linkchip ap-linkchip-${chip.kind}`;
+	const className = chip.elsewhere ? 'ap-chip ap-linkchip ap-linkchip-elsewhere'
+		: chip.kind === 'user' ? 'ap-chip ap-mention ap-linkchip' : `ap-chip ap-mention ap-mention-room ap-linkchip ap-linkchip-${chip.kind}`;
 	const detail = chip.detail ? `<span class="ap-linkchip-detail">${escapeHtml(chip.detail)}</span>` : '';
 	return `<a href="${escapeHtml(chip.href)}"${LINK_ATTRS} class="${className}" title="${escapeHtml(chip.title)}">${escapeHtml(chip.label)}${detail}</a>`;
 }
@@ -444,7 +586,7 @@ export function roleMentionTip(role: string): string {
 
 /**
  * Splits text around its mentions of known users (`@user_id`), of roles
- * (`@&role`, wherever mentions are resolved at all), and references to known
+ * (`@&role`, wherever mentions are resolved at all, unless `resolve.roles` is false), and references to known
  * rooms (`#room_id`). Unknown IDs, and an `@` or `#` right after a letter or
  * digit, stay text. `escaped`: the text is HTML-escaped, as it is on its way to markup.
  */
@@ -457,7 +599,7 @@ export function mentionSegments(written: string, resolve?: MentionResolver, reso
 	for (const match of text.matchAll(escaped ? ESCAPED_MENTION : MENTION)) {
 		const [whole, role, user, room] = match;
 		const offset = match.index;
-		const target: MentionTarget | undefined = role !== undefined ? { kind: 'role', id: role } : user !== undefined ? resolve?.(user) : resolveRoom?.(room) ?? resolve?.(room);
+		const target: MentionTarget | undefined = role !== undefined ? (resolve?.roles === false ? undefined : { kind: 'role', id: role }) : user !== undefined ? resolve?.(user) : resolveRoom?.(room) ?? resolve?.(room);
 		if (!target || target.kind !== (role !== undefined ? 'role' : user !== undefined ? 'user' : 'room')) continue;
 		if (offset > last) segments.push(text.slice(last, offset));
 		segments.push({ target, hash: room !== undefined });

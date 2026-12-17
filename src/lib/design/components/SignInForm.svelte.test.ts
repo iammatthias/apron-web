@@ -36,7 +36,22 @@ describe('SignInForm', () => {
 		expect(fields()).toEqual(['Sign in', 'Create account']);
 	});
 
-	it('says where a code went: an email keeps its address, an external page is linked, each with a way to start again', () => {
+	it('calls each scheme by the name given (a server’s label, §3.2), as text, and the Token field by the token’s', () => {
+		render({ schemes: ['guest', 'external', 'token'], scheme: 'token', askName: false, names: { external: '<b>Acme</b> SSO', token: 'Invite code' } });
+		expect([...document.querySelectorAll('[role="radio"]')].map((tab) => tab.textContent)).toEqual(['Guest', '<b>Acme</b> SSO', 'Invite code']);
+		expect(document.querySelector('b')).toBeNull();
+		expect(fields()).toEqual(['Invite code']);
+	});
+
+	it('marks every external way with the external-link icon, out of its accessible name', () => {
+		render({ schemes: ['webauthn', 'external:ethereum', 'external:bluesky', 'external', 'guest'], scheme: 'webauthn', askName: false, names: { 'external:ethereum': 'Ethereum', 'external:bluesky': 'Bluesky' } });
+		const tabs = [...document.querySelectorAll('[role="radio"]')];
+		expect(tabs.map((tab) => tab.querySelector('svg.ap-seg-kind') !== null)).toEqual([false, true, true, true, false]);
+		expect([...document.querySelectorAll('.ap-seg-kind')].every((kind) => kind.getAttribute('aria-hidden') === 'true')).toBe(true);
+		expect(tabs.map((tab) => tab.textContent)).toEqual(['Passkey', 'Ethereum', 'Bluesky', 'External', 'Guest']);
+	});
+
+	it('says where a code went: an email keeps its address, with a way to start again', () => {
 		const onrestart = vi.fn();
 		render({ scheme: 'email', email: 'ada@example.com', sent: { scheme: 'email', email: 'ada@example.com' }, onrestart });
 		expect([byLabel('Email').value, byLabel('Email').disabled]).toEqual(['ada@example.com', true]);
@@ -44,17 +59,12 @@ describe('SignInForm', () => {
 		expect(dom.byRole('status').textContent).toContain('If ada@example.com can sign in here');
 		dom.button('Use another address, or send a new code').click();
 		expect(onrestart).toHaveBeenCalledOnce();
-		dom.unmount();
-		render({ scheme: 'external', sent: { scheme: 'external', page: 'https://sso.example/' }, onrestart });
-		expect(dom.byRole('link', 'Open the sign-in page').getAttribute('href')).toBe('https://sso.example/');
-		expect(byLabel('Code').placeholder).toBe('From the sign-in page');
-		dom.button('Start again').click();
-		expect(onrestart).toHaveBeenCalledTimes(2);
 	});
 
-	it('says the hint as a status only when asked, and waits while busy', () => {
+	it('says the hint as a status, which is there before its news, and waits while busy', () => {
 		const form = render({ hint: 'No token needed.', busy: true, secondary: { label: 'Cancel', onclick: () => {} } });
-		expect(byText('No token needed.').hasAttribute('role')).toBe(false);
+		// Already a live region while busy, so that what replaces the hint once the wait ends is announced.
+		expect(byText('No token needed.').getAttribute('role')).toBe('status');
 		expect(form.querySelector('.ap-typing-dots')).not.toBeNull();
 		const submit = dom.button('Connect');
 		expect([submit.type, submit.disabled]).toEqual(['submit', true]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { stripMetadata } from './image-metadata';
-import { centerSquare, fileSize, fitWithin, ImageTooLargeError, NotAcceptedError, prepareAvatar, prepareUpload, sniffImage, type Crop, type ImageCodec } from './images';
+import { centerSquare, fitWithin, ImageTooLargeError, NotAcceptedError, prepareAvatar, prepareUpload, sniffImage, type Crop, type ImageCodec } from './images';
 
 const JPEG = [0xff, 0xd8, 0xff, 0xe1];
 /** Each quality tried lower than the last: the quality steps down, whatever its steps are. */
@@ -102,12 +102,6 @@ describe('sizing', () => {
 		// A square, centered.
 		expect(centerSquare(400, 300)).toEqual({ x: 50, y: 0, width: 300, height: 300 });
 		expect(centerSquare(300, 401)).toEqual({ x: 0, y: 50, width: 300, height: 300 });
-	});
-});
-
-describe('fileSize', () => {
-	it('reads as bytes, KB or MB', () => {
-		expect([fileSize(512), fileSize(12_800), fileSize(1_468_006)]).toEqual(['512 B', '13 KB', '1.4 MB']);
 	});
 });
 
@@ -220,10 +214,17 @@ describe('prepareUpload with the server\'s limits (ext:media)', () => {
 		expect(await prepareUpload(voice, { codec, limits })).toEqual({ file: voice });
 		await expect(prepareUpload(voice, { codec, limits: { 'audio/*': { max_bytes: 2 } } })).rejects.toThrow('this server takes audio up to 2 B');
 		const notes = file(bytes('hello'), 'notes.txt', 'text/plain');
-		await expect(prepareUpload(notes, { codec, limits })).rejects.toThrow("This server doesn't take this type of file (notes.txt)");
+		await expect(prepareUpload(notes, { codec, limits })).rejects.toThrow("This server doesn’t take this type of file (notes.txt)");
 		// A file without a type is `application/octet-stream`.
 		const blob = file(bytes('?'), 'blob', '');
 		expect(await prepareUpload(blob, { codec, limits: { 'application/octet-stream': {} } })).toEqual({ file: blob });
+		// A Markdown file without a type goes as Markdown where the server takes it, else as it is.
+		const readme = file(bytes('# Hi'), 'README.md', '');
+		expect((await prepareUpload(readme, { codec, limits: { 'text/markdown': {} } })).file.type).toBe('text/markdown');
+		expect(await prepareUpload(readme, { codec, limits: { 'application/octet-stream': {} } })).toEqual({ file: readme });
+		// So does one typed as an unregistered Markdown type; an image named .md stays an image.
+		expect((await prepareUpload(file(bytes('# Hi'), 'notes.MD', 'text/x-markdown'), { codec, limits: { 'text/*': {} } })).file.type).toBe('text/markdown');
+		expect((await prepareUpload(file(png(), 'pic.md', ''), { codec: undefined, limits: { 'text/markdown': {}, 'application/octet-stream': {} } })).file.type).toBe('');
 	});
 
 	it('fits a custom emoji to the emoji category: stills re-encoded within it, animations as they are', async () => {

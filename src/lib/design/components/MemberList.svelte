@@ -18,7 +18,10 @@
 		open?: boolean;
 		/** The room's or thread's title, which each list's label names. */
 		room?: string;
-		/** How many members the room has, beside the heading (§4.2.1); more than are listed, a line says the list shows only the most recently active. */
+		/**
+		 * How many members the room has, beside the heading (§4.2.1). More than are listed (the server lists only the most
+		 * recently active), the rest are counted as offline: "Offline · 14 (of 18)".
+		 */
 		count?: number;
 		/** The members, Online then Offline (§4.5). Omitted while there is no listing: `empty` says why. */
 		sections?: MemberListSection[];
@@ -47,7 +50,7 @@
 		avatar?: Snippet<[MemberListPerson]>;
 		/** Replaces each row's RoleBadges. */
 		roles?: Snippet<[MemberListPerson]>;
-		/** `data-testid`s for the count beside the heading, the body, and the line saying the list is a part of the room. */
+		/** `data-testid`s for the count beside the heading, the body, and Offline's "(of N)" saying the list is a part of the room. */
 		countTestid?: string;
 		bodyTestid?: string;
 		truncatedTestid?: string;
@@ -60,6 +63,12 @@
 	}: Props = $props();
 
 	const listed = $derived((sections ?? []).reduce((total, section) => total + section.people.length, 0));
+	/**
+	 * Members the server left out of a large room's listing: the least recently active, so offline. Offline's heading
+	 * counts them ("Offline · 14 (of 18)"). With no Offline heading (no presence, or everyone listed online), only the
+	 * header's count says there are more.
+	 */
+	const unlisted = $derived(count !== undefined && count > listed ? count - listed : 0);
 
 	/**
 	 * A row's menu: Profile, then Direct message (not to a system identity) and Remove from room on everyone but you,
@@ -76,10 +85,10 @@
 	const menuId = $props.id();
 
 	function choicesFor(person: MemberListPerson): ContextMenuChoice[] {
-		const choices: ContextMenuChoice[] = [{ value: 'profile', label: 'Profile', icon: UserRound }];
+		const choices: ContextMenuChoice[] = [{ value: 'profile', label: 'Profile', icon: profileIcon }];
 		if (person.you || busy) return choices;
-		if (onmessage && !person.system) choices.push({ value: 'message', label: 'Direct message', icon: MessageCircle });
-		if (onremove) choices.push({ value: 'remove', label: 'Remove from room', danger: true, icon: UserMinus });
+		if (onmessage && !person.system) choices.push({ value: 'message', label: 'Direct message', icon: messageIcon });
+		if (onremove) choices.push({ value: 'remove', label: 'Remove from room', danger: true, icon: removeIcon });
 		return choices;
 	}
 
@@ -144,6 +153,11 @@
 	}
 </script>
 
+<!-- Its menu's icons (ContextMenu's `icon`). -->
+{#snippet profileIcon()}<UserRound size={16} aria-hidden="true" />{/snippet}
+{#snippet messageIcon()}<MessageCircle size={16} aria-hidden="true" />{/snippet}
+{#snippet removeIcon()}<UserMinus size={16} aria-hidden="true" />{/snippet}
+
 <aside aria-label="Room member list" class={['ap-memberlist', open && 'ap-memberlist-open', className]}>
 	<div class="ap-memberlist-head">
 		<span role="heading" aria-level="2">Members</span>
@@ -163,13 +177,12 @@
 			{#if listed === 0}
 				<p class="ap-memberlist-note">No members listed.</p>
 			{:else}
-				{#if count !== undefined && count > listed}<p class="ap-memberlist-note" data-testid={truncatedTestid}>Showing {listed} of {count}: the most recently active</p>{/if}
 				{#each sections as section (section.key)}
 					{@const sectionOpen = section.key === 'members' || !shut.includes(section.key)}
 					<section class="ap-memberlist-section" data-section={section.key}>
 						<!-- Without presence, one list under the panel's own header and count: a Members heading would repeat them. -->
 						{#if section.key !== 'members'}
-							<FoldHeading class="ap-memberlist-sectionhead" level={3} label={section.label} count={section.people.length} folded={!sectionOpen} onfold={() => ontogglesection?.(section.key)} />
+							<FoldHeading class="ap-memberlist-sectionhead" level={3} label={section.label} count={section.people.length} of={section.key === 'offline' && unlisted ? section.people.length + unlisted : undefined} ofHint="The server lists only the most recently active" ofTestid={truncatedTestid} folded={!sectionOpen} onfold={() => ontogglesection?.(section.key)} />
 						{/if}
 						{#if sectionOpen}
 							<ul class="ap-memberlist-people" aria-label={room ? `${section.label} in ${room}` : section.label}>
@@ -185,9 +198,9 @@
 										onpointerdown={() => pressing(person.user_id)}
 										onclick={(event) => { const who = event.currentTarget.querySelector<HTMLElement>('.ap-member-who'); if (who && !(event.target as Element).closest('button')) press(who, person); }}>
 										<button class="ap-member-who" type="button" data-user-id={person.user_id} aria-haspopup="dialog" aria-controls={opened ? menuId : undefined} title={words ? `@${person.user_id} · ${words}` : `@${person.user_id}`} onclick={(event) => press(event.currentTarget, person)} onkeydown={(event) => namekey(event, person, name)}>
-											{#if avatar}{@render avatar(person)}{:else}<Avatar {name} user_id={person.user_id} src={person.avatar} size="sm" status={person.status} statusLabel={words} />{/if}
+											{#if avatar}{@render avatar(person)}{:else}<Avatar {name} user_id={person.user_id} src={person.avatar} size="sm" status={person.status} statusLabel={words} remote={person.origin} />{/if}
 											<span class="ap-member-name">
-												<bdi class="ap-member-text">{name}</bdi>{#if person.handle}<small class="ap-member-handle">@{person.user_id}</small>{/if}{#if person.you}<small>(you)</small>{/if}{#if words}<span class="ap-sr">, {words.charAt(0).toLowerCase()}{words.slice(1)}</span>{/if}
+												<bdi class="ap-member-text">{name}</bdi>{#if person.origin || person.handle}{#if person.origin}<small class="ap-member-handle">({person.origin})</small>{#if person.hint}<small class="ap-member-hint" aria-hidden="true">{person.hint}</small>{/if}{/if}{#if person.handle}<small class="ap-member-handle">@{person.user_id}</small>{/if}{/if}{#if person.you}<small>(you)</small>{/if}{#if words}<span class="ap-sr">, {words.charAt(0).toLowerCase()}{words.slice(1)}</span>{/if}
 											</span>
 										</button>
 										{#if roles}{@render roles(person)}{:else}<RoleBadges roles={person.roles} />{/if}

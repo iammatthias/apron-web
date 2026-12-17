@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord } from '$lib/protocol/types';
 import { UnreadTracker, countElsewhere, mutedMentions, sameCounts } from './unread.svelte';
-import { tabTitle } from './attention';
+import { tabRoom, tabTitle } from './attention';
 import { messageRecord, roomSnapshot as room } from '$lib/test/builders';
 
 const me = { user_id: 'guest_me', name: 'sam' };
@@ -22,6 +22,16 @@ describe('unread tracking', () => {
 		// One deleted since drops out.
 		tracker.observe([room('general', [message(10, 'general')]), room('random', [message(20, 'random', 'ada', { deleted: true }), message(21, 'random', me.user_id), message(22, 'random')])], me, 'general', true);
 		expect(tracker.total).toBe(1);
+	});
+
+	it('stops counting an arrival that became yours, as an account merged into yours shows', () => {
+		const tracker = new UnreadTracker();
+		tracker.observe([room('random', [], { latestLogId: '10' })], me, 'general', true);
+		tracker.observe([room('random', [message(20, 'random', 'old_me'), message(21, 'random')])], me, 'general', true);
+		expect(tracker.byRoom).toEqual({ random: 2 });
+		// `old_me` was merged into yours: the timeline shows 20 as sent by you now.
+		tracker.observe([room('random', [message(20, 'random', me.user_id), message(21, 'random')])], me, 'general', true);
+		expect(tracker.byRoom).toEqual({ random: 1 });
 	});
 
 	it('leaves muted rooms, and threads of them, out of the count that alerts, while each keeps its own', () => {
@@ -181,5 +191,26 @@ describe('tab title', () => {
 		expect(tabTitle(3, false)).toBe('(3) Apron');
 		expect(tabTitle(1200, false)).toBe('(999+) Apron');
 		expect(tabTitle(3, true)).toBe('@ You were mentioned');
+	});
+
+	it('names the thread, room and server, most specific first', () => {
+		expect(tabTitle(0, false, { server: 'Example' })).toBe('Example · Apron');
+		expect(tabTitle(0, false, { server: 'Example', room: 'general' })).toBe('general · Example · Apron');
+		expect(tabTitle(2, false, { server: 'Example', room: 'general', thread: 'Deploy checklist' })).toBe('(2) Deploy checklist · general · Example · Apron');
+		expect(tabTitle(3, true, { server: 'Example', room: 'general' })).toBe('@ You were mentioned');
+	});
+
+	it('says Apron once when the server has no name of its own', () => {
+		expect(tabTitle(0, false, { server: 'Apron', room: 'general' })).toBe('general · Apron');
+	});
+
+	it('names a room by its title, unprefixed, and an untitled one by its #room_id', () => {
+		expect(tabRoom({ id: 'eng', title: 'Engineering', record: { title: 'Engineering' } })).toBe('Engineering');
+		expect(tabRoom({ id: 'general', title: 'general', record: { title: 'general' } })).toBe('general');
+		expect(tabRoom({ id: 'priv_1', title: 'Ada Lovelace', namedForMembers: true, record: {} })).toBe('Ada Lovelace');
+		expect(tabRoom({ id: 'eng', title: 'eng', record: { title: ' ' } })).toBe('#eng');
+		expect(tabRoom({ id: 'eng', title: 'eng' })).toBe('#eng');
+		expect(tabRoom({ id: 'eng', title: 'eng', record: { title: '\u202e' } })).toBe('#eng');
+		expect(tabRoom({ id: '', title: 'Default room' })).toBe('Default room');
 	});
 });

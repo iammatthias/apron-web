@@ -176,6 +176,21 @@ export function times(timestamp?: number, time?: string): Times {
 	};
 }
 
+const ATTRIBUTE = /[&"<>]/g;
+const ENTITY: Record<string, string> = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' };
+const attribute = (value: string) => value.replace(ATTRIBUTE, (c) => ENTITY[c]);
+
+/**
+ * The edited mark, to follow a message's body: the dot that opens into a pill saying "edited", or "edited by Name"
+ * with `by` (`.ap-msg-edited-pill`, the one element that paints), inside a target the pointer opens it from
+ * (`.ap-msg-edited`, which paints nothing). Its words are drawn by CSS, so copying the text leaves them out. Its
+ * tooltip says who and when. Markup rather than a block in the row's template, so rows that aren't edited pay nothing.
+ */
+export function editedMark(by?: string, at?: number, testid?: string): string {
+	const title = [by ? `Edited by ${by}` : 'Edited', at === undefined ? undefined : times(at).exact].filter(Boolean).join(' · ');
+	return `<span class="ap-msg-edited${by ? ' ap-msg-edited-by' : ''}" title="${attribute(title)}"${testid ? ` data-testid="${attribute(testid)}"` : ''}><span class="ap-msg-edited-pill"${by ? ` data-by="${attribute(by)}"` : ''}></span></span>`;
+}
+
 /** Only https/http, small inline images, local blob: previews and in-page anchors are rendered. */
 export function safeHttp(u: unknown): string | undefined {
 	return typeof u === 'string' && /^(https?:|data:image\/(png|jpeg|gif|webp);base64,|blob:|#)/i.test(u) ? u : undefined;
@@ -218,3 +233,46 @@ export function plainClick(event: MouseEvent): boolean {
 	return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented;
 }
 
+
+/**
+ * A response's body, read until it passes `max` bytes: then the download stops, and undefined. A `content-length`
+ * past it stops it before anything is read. (An AudioPlayer's waveform, and a Markdown file shown in a DocViewer.)
+ */
+export async function readCapped(response: Response, max: number): Promise<ArrayBuffer | undefined> {
+	if (Number(response.headers.get('content-length')) > max) {
+		void response.body?.cancel();
+		return undefined;
+	}
+	if (!response.body) {
+		const whole = await response.arrayBuffer();
+		return whole.byteLength > max ? undefined : whole;
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > max) {
+			void reader.cancel();
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return bytes.buffer;
+}
+
+/** The edges of the nearest box around `node` that clips what overflows it, else the window's: where a popover over a field has room. */
+export function clipOf(node: Element): { top: number; bottom: number } {
+	for (let at = node.parentElement; at; at = at.parentElement) {
+		if (getComputedStyle(at).overflowY !== 'visible') return at.getBoundingClientRect();
+	}
+	return { top: 0, bottom: window.innerHeight };
+}

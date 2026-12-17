@@ -74,8 +74,8 @@ The wrappers: `ConnectScreen` and `SignIn` (the pieces the design system's
 `RoomItem`, its Private section's rows with the `Faces` of who each private room is with) with `ThreadList` (the design system's `ThreadList`, its rows `ThreadItem`s,
 which share `RoomItem`'s row), `MemberListSidebar` (`MemberList`, whose + mounts `AddMembersDialog`: the design system's `AddMembersForm`, the same `PeoplePicker` in a `Dialog` as `PrivateRoomForm`, adding the people picked), `ProfileBar` (`ProfileBar`, one button that opens
 `PreferencesDialog` at Profile, whose form, `ProfileEditor`, it fills in), `ServerPane` (the design system's `ServerCard` in a `Popover`, whose `onclose` gives a phone's sheet a dimmed page to close it on, mounted by the page and opened through `$lib/ui/server-pane`; its Disconnect is `ChatClient.disconnect`, a `stop` that connecting again undoes), `RoomHeader` (`RoomHeader`, with its ⋯ `MenuButton`) with
-`SearchDialog` (the design system's `SearchPanel`, a field and a listbox of results in a `Dialog`, which the page owns and opens from the room header's ⋯ menu or Ctrl/⌘F: it reads the query's text and `user:`/`room:` filters (`parseQuery`; the text matches as one run, `matchesText`), suggests a filter's value at the caret with the composer's `AutocompletePicker` (`filterAtCaret`, `searchPeople`, `searchRooms`, put in by `withFilterValue`) in the panel's `suggestions`, and matches (`queryMatcher`, resolving names against the users met and the rooms shown) with `$lib/ui/search` what `HistoryKeeper.searchKept` scans of this device's kept history (`scanMessages`, a few hundred rows a read) and what `storedRecords()` holds, and the page opens a result as a link to it, `linked` with `searched`), `RoomEditor`, `NewRoomDialog` and `NewThreadDialog` (all three the design system's `RoomForm`, one centered `Dialog` for creating or editing a room or thread; each wrapper keeps only its own requests: `RoomEditor` saves with `room_set`, `NewRoomDialog` creates a room and words a refused Private, and `NewThreadDialog`, which the page owns, names every new thread, from a room, a message or a selection, and leaves creating it to the page), `NewPrivateDialog` (the design system's `PrivateRoomForm`, a `PeoplePicker` in a `Dialog`, which the page owns: it starts a private room with the people picked, or opens the one you already have with someone, and at the server's limit offers yours to leave), the private room's intro and "You were added" banner (the design system's `PrivateIntro` and `AddedBanner`, which the page renders), `ThreadCard` (the design system's `ThreadMarker`; it and `ThreadList`'s rows share the preview lines of `ThreadLines`),
-`ThreadDescription` (the open room's or thread's description, pinned under the header until its × puts it away, which `storage.ts` remembers per room until it's edited), `RoleBadges`, `MentionText` (`Mention`), the embeds (`Embed*`; the trusted-origin gate stays in `embeds/og.ts`; `EmbedTerminal` below), `MessageEditor` (`MessageEditor`, whose `field` the app supplies, the Composer's `MessageField`), `NoticeLine` (a scoped `Message`, from `noticeView`), `MembershipLine` and the renamed line (`SystemLine`), `Composer` (`Composer`, whose `field` the app supplies: `MessageField`, a `ComposerEditable` it fills and edits, with its `AutocompletePicker` (`MentionPicker`, for `@`, `#` and `:`)) and `StagedFile` (`AttachmentTile` in `Attachments`), `SelectionBar`, `JumpBar`, `StatusBanner`, `ReadOnlyBar`,
+`SearchDialog` (the design system's `SearchPanel`, a field and a listbox of results in a `Dialog`, which the page owns and opens from the room header's ⋯ menu, `/` or Ctrl+Alt+/ (`searchKey`, `search-keys.ts`): it reads the query's text and `user:`/`room:` filters (`parseQuery`; the text matches as one run, `matchesText`), suggests a filter's value at the caret with the composer's `AutocompletePicker` (`filterAtCaret`, `searchPeople`, `searchRooms`, put in by `withFilterValue`) in the panel's `suggestions`, and matches (`queryMatcher`, resolving names against the users met and the rooms shown) with `$lib/ui/search` what `HistoryKeeper.searchKept` scans of this device's kept history (`scanMessages`, a few hundred rows a read) and what `storedRecords()` holds, and the page opens a result as a link to it, `linked` with `searched`), `RoomEditor`, `NewRoomDialog` and `NewThreadDialog` (all three the design system's `RoomForm`, one centered `Dialog` for creating or editing a room or thread; each wrapper keeps only its own requests: `RoomEditor` saves with `room_set`, `NewRoomDialog` creates a room and words a refused Private, and `NewThreadDialog`, which the page owns, names every new thread, from a room, a message or a selection, and leaves creating it to the page), `NewPrivateDialog` (the design system's `PrivateRoomForm`, a `PeoplePicker` in a `Dialog`, which the page owns: it starts a private room with the people picked, or opens the one you already have with someone, and at the server's limit offers yours to leave), the private room's intro and "You were added" banner (the design system's `PrivateIntro` and `AddedBanner`, which the page renders), `ThreadCard` (the design system's `ThreadMarker`; it and `ThreadList`'s rows share the preview lines of `ThreadLines`),
+`ThreadDescription` (the open room's or thread's description, pinned under the header until its × puts it away, which `storage.ts` remembers per room until it's edited), `RoleBadges`, `MentionText` (`Mention`), the embeds (`Embed*`; the trusted-origin gate stays in `embeds/og.ts`; `EmbedTerminal` below), `MessageEditor` (the app's `Composer` in its `edit` mode, in the composer's place: the design `Composer` with `oncancel`), `NoticeLine` (a scoped `Message`, from `noticeView`), `MembershipLine` and the renamed line (`SystemLine`), `Composer` (`Composer`, whose `field` the app supplies: `MessageField`, a `ComposerEditable` it fills and edits, with its `AutocompletePicker` (`MentionPicker`, for `@`, `#` and `:`)) and `StagedFile` (`AttachmentTile` in `Attachments`), `SelectionBar`, `JumpBar`, `StatusBanner`, `ReadOnlyBar`,
 `ProfileCard` (whose Message opens or starts a private conversation), `ReactorsPopover` and `EmojiPopover` (the full emoji picker, which the design system leaves to the client; all three in the design system's `Popover`, a bottom sheet on phones),
 `PreferencesDialog` (`SettingsSections` and `SettingRow`) with its `StatusPicker`, `PauseNotifications` and `NotifyPrompt` (`Nudge`), `SignInLinkDialog` (both
 the design system's `Dialog`; a setting that takes effect at once is its `Switch`, and a
@@ -100,10 +100,10 @@ built on `EmbedCard`'s classes so it reads as a link preview; the links are read
 (`placeLinksIn`), so a card follows exactly what the text links; `MessageContext.linked` and `linkedRoom` give what
 is loaded or listed, and nothing is fetched for one; in the text, `directory.resolveLink` draws the links themselves
 as chips), the
-embeds (`MessageEmbeds`, each through the page's `embed` snippet, the app's `Embed`),
-the hover toolbar (`MessageActions`, built once a pointer or focus reaches the row) and
-the editor (the page's `editor` snippet, the lazy `MessageEditor`, for the row being
-edited). What its controls do is one `MessageHandlers` object for every row, each
+embeds (`MessageEmbeds`, each through the page's `embed` snippet, the app's `Embed`) and
+the hover toolbar (`MessageActions`, built once a pointer or focus reaches the row).
+While a row is edited, the page draws the lazy `MessageEditor` (the app's `Composer` in its
+`edit` mode) in the composer's place. What its controls do is one `MessageHandlers` object for every row, each
 handler given the row's view: replying, reacting (the emoji picker through `pick`, who
 reacted through `showReactors` in `reactors.svelte.ts`), editing, deleting, starting a
 thread, copying the link, the select gestures (a shift-click, `x`, a long press),
@@ -213,15 +213,74 @@ reactive state behind it lives in `src/lib/ui` as small classes — `SessionView
 (the last authenticated view, held through a reconnect or primed from this device;
 `starting` while the first rooms aren't listed, `activeRoomHeld` while the open
 room shows its held copy, and the open room's thread cards from the same view;
-through a quiet reconnect, `steady`, `capabilities` and `passkeySession` keep
-what the last ready session had, so controls don't blink out with a short drop,
+through a reconnect, stalled or not (`reconnectingKept`), `steady`, `capabilities`
+and `passkeySession` keep what the last ready session had, as offline, so controls
+and what this device keeps don't go with a drop, short or long,
 and `reconnectQuiet` and `stalled` count from the client's `retryingSince`, when
-it began trying where someone could see it, not from the drop), `MentionTracker`,
+it began trying where someone could see it, not from the drop, or from the
+network's return; `offline` while the browser has no network, from
+`network.ts`'s `watchNetwork`, and `away` while signed in but not connected),
+`Outbox` (`outbox.svelte.ts`: does what `PaneDrafts` queued in each room, which
+is everything you send, connected or not (messages, reactions, edits and
+deletes: `QueuedAction` in `storage.ts`), in order, each as the request
+`id` it was queued with, marked `sent` (a message with its previews) once it
+first goes, so one the connection loses goes again as the same request;
+`client.send`, `react`, `editMessage` and `deleteMessage` take that `id`, and
+reject one lost so with `ConnectionLost`; `outcome.ts`'s `outcomeOf` says, by
+error code alone, what became of one that didn't go (lost with the connection,
+unanswered, asked to wait, failed on, or refused, an unknown code included):
+each room's queue goes on its own, rooms side by side (`sending`, the ids going
+now); one refused stays, `failed`; one held back says why and until when
+(`holds`, by room: a server error, backing off from 5 s, or no answer in time
+holds back its own room's queue, until it has gone `AGAIN_TRIES` times, then it
+is `failed`, kept `sent` as it may have gone through; a wait the server asked
+for holds back every room's; `taken` ends a hold whose action was taken back);
+what's gone once waits, `later`, while its room catches up after a reconnect
+(the server answers its resend without a broadcast, §1.2, and the catch-up
+brings what it did, so it shows once answered); a message whose own copy
+arrives before its answer shows once, in its unsent row (`tailClaims`, from
+`sent.since`, where the room was as it first went; the page keys the message by
+that row's key, `landedAs`, so the row is the same one); `send-queue.ts` merges what joins the queue with what it
+replaces, a refused edit included (two edits' files all go); a message's or an edit's files (`files`, `queued-files.ts`,
+loaded on demand: the blobs in IndexedDB `apron-outbox` keyed `<action id>/<n>`, or
+in memory only when drafts aren't kept; swept once a visit, `apron.queuedFiles`
+saying there may be some) go by `sendWithFiles`, with no protocol of their own: the
+message is posted (an edit saved, with them added after the embeds it keeps: `EmbedEdits.added`) as its queued request, which the server does once (§1.2) and whose
+answer again lists each write still to be had; where it went is kept on the action
+(`posted`: the message, its upload embeds, the request), so a reload goes on from
+there and its marks move onto the posted row; until written, each file shows from
+this device (the page's `queuedUploads`, by the unsent row's embed id and the posted
+message's, under the client's uploads in `shownUploads`, except where its write
+failed); a write lost, spent or expired is made anew by a save that attaches the
+file again in place of its pending embed (`client.reattachUploads`, a `saveMessage`
+whose `deleted: false` restores a tombstone), at most `REATTACH_TRIES`
+times before it is `failed`; a wait on uploads (`RateLimitError.scope`) holds back
+only its room (`Hold.ownRoom`)),
+`PendingIndex` (`pending-index.svelte.ts`: derived only from the queues and the
+holds; each action's state from `pending.ts`, grey `waiting`,
+orange `retrying`, red `failed`, and its menu (`pendingMenu`); indexed where it
+shows: each message's marks, through a signal of its own so only its row
+redraws, each pane's tail of unsent messages, and each sidebar row's count of
+what needs you, a room's with its threads', and what a screen reader hears of the
+last action refused after it waited (`said`); identity-stable throughout. The page
+overlays queued edits and deletes on the record a row draws (`shownRecord`),
+queued reactions on its chips (`withOwnReactions`), and draws the tail after the
+timeline's rows, in the same keyed list (`paneItems`, `itemKey`), as the
+timeline will draw it once it lands: after its day's divider, grouped by the
+item just before it as `buildRoomTimeline` groups (`isGrouped` after a message,
+at the time it was sent; never after a divider, card or line), and before the
+cards of threads with no anchor, which stay last; a mark going
+now, connected, is `sending`, a dashed circle; nothing dims or shows on a timer; `PendingMarks` (the design system's: a mark per action at the
+end of the text line, `--ap-marks` reserving their room) and `PendingMenu`
+(loaded on demand, a popover, or a bottom sheet listing the row's) show them,
+and `PendingCounts` the sidebar's), `MentionTracker`,
 `IncomingMessageTracker` (new messages from others, for notifications),
 `AppearanceSettings` (light or dark, and the theme: the premade ones, and reading a custom one's tokens; `theme-colors.ts` mixes a palette from a theme's base colors, and `src/lib/design/fonts.css` carries Recursive and Nunito for the themes that name them),
 `UnreadTracker`, `ReadPositions` (how far you have read each room and thread,
 kept on this device: where the New divider goes and the pane opens), `MessageSelection`, `FeedbackState`, `SidebarLayout`,
-`PaneDrafts` (the composer's text and reply per room and thread),
+`PaneDrafts` (the composer's text and reply per room and thread, and what's
+queued to send there, kept on this device with the draft; `allQueued` for
+`PendingIndex`),
 `PagePresence` (whether the tab is attended, and the mention alert),
 `ProgressiveReveal` (long timelines paint newest-first), `FloatingDay`, and
 `TimelineViewport`, which holds the open pane's two of those and where its list
@@ -244,12 +303,16 @@ places and themes the emoji picker (`emoji-picker.svelte.ts` keeps the one open
 picker and loads emoji-mart), `draft.ts` edits the composer's draft, `draft-field.svelte.ts` (`DraftField`) is the field both the composer and the message editor write in (chips, caret and autocomplete), `role-mentions.ts` finds the roles an `@` can name (`@&role`) and who each one mentions, `link-previews.ts` finds a draft's links and fetches previews for those on a site `link-sites.ts` maps (GitHub, YouTube, X, Bluesky, Wikipedia), `messages.ts`
 and `time.ts` read messages, `connection.ts` words the connection state, and
 `commands.ts` maps the composer's `/` commands to requests (and picks the `ext:media` category a send's files fit: `emoji` for `/emoji add`),
-`sign-in-link.ts` reads and scrubs a sign-in link (emailed, or the return from an external sign-in page) from the URL, tells this browser's own proposals' links from others, and words the question asked before using another's,
+`command-offer.svelte.ts` (`Commands`), which loads with the app, is the page's part in the server's commands (`ext:command_list`), kept small: plain code the page calls, not effects (`follow`, as the signed-in snapshot's server, `user_id` or extension changes, which the page compares as a string), the command reference's open state, and what it hands over from what loads with the app (the account's key, `storage.ts`'s lists); it imports `command-tools.ts` on demand the first time a server advertises the extension, whose `commands-loaded.svelte.ts` (`LoadedCommands`) holds the rest: the composer's `CommandOffer`, the reference's sections, whether the list is known (`/help` opens the reference only then), and `serves`, which hands `composerAction` the drafts the server takes over from apron-web's own (a listed name all of whose words lead the draft). That module imports only types from what loads with the app or with the on-demand chunk, so that nothing of it splits into a chunk either loads (the reference's dialog, `CommandReferenceDialog`, takes its sections from the page, and imports only the design system's `CommandReference`). It holds `command-list.svelte.ts`, which keeps the server's commands for one `user_id` (by `notifyAccount` of the server and `user_id`, an account's under `apron.commandLists`, read and written by `storage.ts`'s `loadCommandLists`/`saveCommandLists`, which the page hands it, each account's commands read only as it is asked for) and asks for them as a command starts, on `/help`, and, for an account, on connecting only without a kept list, at most once a day; and `command-autocomplete.ts`, which merges the server's commands with apron-web's own, the server's taking a name both have (`mergeCommands`, `ownCommands`), lists those a command can be, a command's forms after its first word (`commandCompletion`), names the command a draft names while its arguments are typed (`commandInfo`, the design system's `CommandCard`), and sorts them into the reference's sections by `group` (`referenceSections`). `command-query.ts`, which loads with the app, is what `DraftField` reads of a command at the caret (`commandQuery`, the `CommandOffer`, and Browse all commands, `BROWSE_COMMANDS`, ending the list),
+`sign-in-link.ts` reads and scrubs an emailed sign-in link from the URL, tells this browser's own proposals' links from others, and words the question asked before using another's,
+`sign-in-page.ts` signs in on a server's page (external sign-in, and a server's passkey page), loaded on demand: it builds the request (`protocol/authorization.ts`), keeps it in session storage, waits for the answer by `state`, and redeems it for its purpose (`finishAuthorization`); `sign-in-window.ts`, which loads with the app, opens the window during the tap and tells whether a page sent this tab back; `sign-in-callback.ts` is the `/signed-in/` page's own (`src/routes/signed-in`), sharing no module with the app's page so it adds no chunk to its start; `link-controller.svelte.ts` finishes an answer that came back to this tab,
 `members.ts` reads the `user_id` typed to add a member, adds people to a room in turn (`addMembers`, whose refusals `couldNotAdd` words) and splits the member list into Online and Offline (`memberSections`), `people.ts` sorts people by name (`byName`) and narrows who could be picked by what's typed (`pickable`, `matching`) for both people pickers, and
 `room-order.svelte.ts` keeps the sidebar's top-level rooms in an order of your own (`RoomOrder`, by account under `apron.roomOrder`), which the sidebar drags rooms in (`room-drag.ts`, on demand) and moves with Alt+↑/↓,
 `storage.ts` keeps everything remembered between visits under `apron.*` keys,
 Preferences and read positions included (on this device only; nothing is synced),
-`session-cache.ts` keeps `SessionView`'s held view in IndexedDB per server, trimmed to
+`session-cache.ts` keeps `SessionView`'s held view in IndexedDB per server (opened,
+as `queued-files.ts`'s is, by `idb.ts`; `push-store.ts` opens its own, so
+the two startup chunks don't share a third), trimmed to
 the last day's messages (`keptView`), which the page primes `SessionView` with
 (`prime`) before the next visit's session is ready: shown as a held view, never
 fed to the unread, mention or notification trackers, and replaced room by room
@@ -266,12 +329,14 @@ client emits it, while what's in flight is still pending in it, to tell a room
 someone else added you to from one this page asked for; `faces.ts` turns
 people into the design system's `Faces` (`faceOf`, `facesOf`) through `directory`,
 `notify-scopes.ts` decides which arriving messages the page notifies about from
-the checked scopes, and which of them push sends as `wake`, and
+the checked scopes, and which of them push sends as `triggers`, and
 `push-store.ts` keeps in IndexedDB, for the service worker too, the enabled
 `push_id`s and the newest message each notification group notified about,
 `web-push.ts` keeps this browser's push subscription for the server's key
-(`WebPushSync` runs subscribing and unsubscribing one at a time, under a Web
-Lock), `push-settings.svelte.ts` (`PushSettings`) turns push on and off per
+(`webPushConfig` in `client-views.ts` reads `server.push.webpush`'s `vapid_key`
+and `triggers`, or a version 10 server's `key` and `server.push.wake`;
+`WebPushSync` runs subscribing and unsubscribing one at a time, under a Web
+Lock, and registers nothing for empty `triggers`), `push-settings.svelte.ts` (`PushSettings`) turns push on and off per
 account and shares the one subscription between accounts and tabs, and
 `sw-handlers.ts` holds the service worker's push and click handlers, apart
 from the worker so tests can run them. `media-settings.svelte.ts`
@@ -323,17 +388,25 @@ Each gate is part of `directory.pieces`, so a change redraws every row, and
 sanitized markup is kept by the gate it was made with.
 
 Protocol types, replay reduction, and the WebSocket session live under
-`src/lib/protocol` and speak Apron protocol v10. `client.ts` holds the session,
+`src/lib/protocol` and speak Apron protocol v11. `client.ts` holds the session,
 `ChatClient`, and re-exports the rest of its API: `client-types.ts` has the
 snapshot and option types, `client-views.ts` the pure helpers over snapshots,
 capabilities and server URLs, and `client-internals.ts` the per-room state,
 tuning constants and helpers only `ChatClient` uses, `transport.ts` the
 sockets under the session (`Transport`: opening each, pinging and probing it,
-a probe's standby, reconnecting with backoff, waiting for the page to be
+the one wait to hear from a socket opening or probed and the standby that
+races it, reconnecting with backoff, waiting for the page to be
 shown and online), which reaches the session only through its hooks,
 `signin-connection.ts`
-the connection an email or external sign-in proposes and approves on, and
-`proposals.ts` the proposals this browser made, kept by their `state`.
+the connection an email sign-in proposes and approves on (and an external
+sign-in begins and redeems on), `proposals.ts` the email proposals this
+browser made, kept by their `state`, `external.ts` what a begin result says
+about a sign-in page (`parseExternal`, which loads with the app),
+`authorization.ts` the OAuth 2.1
+authorization request that external sign-in and a passkey page share (the
+URL, PKCE, `resource` from the WebSocket address, reading the answer, checking
+`state`), and `passkey-route.ts` where a passkey ceremony runs: in this page,
+or on the server's passkey page.
 `plain-text.ts` cleans text that people write and others see as plain text,
 such as a bio (`ext:bio`): `cleanPlainText` drops control characters and the
 bidi overrides and isolates that could make the text around it read
@@ -449,7 +522,8 @@ resume as the same user still shows the dropped ones in the snapshot's
 those users in `heldStatuses`, since they are no longer kept.
 `setPushRegistration(params, userId)` keeps the `push_register` params (§4.9)
 and sends them after each `auth` as that account while `server.push` offers
-their `kind`. A replaced or cleared registration is unregistered, after the
+their `kind`, in version 11's terms, or with `wake` and `keys` for `triggers`
+and `subscription_keys` to a server of version 10 (`pushRegisterParams`). A replaced or cleared registration is unregistered, after the
 next `auth` as the account it belonged to if it can't be at once
 (`pushUnregisters` keeps each `url` with its user). `pushRequest` chains
 requests for the same `url` on a connection, each after the last one's reply
@@ -457,8 +531,12 @@ requests for the same `url` on a connection, each after the last one's reply
 unregister queued for its user until answered, so one lost with the replaced
 connection goes again after that user's next `auth`; switching
 servers forgets it. `setPushOff(url)` unregisters this browser's endpoint after
-each `auth` while push is off for the account, and a refused `push_register`
-is the snapshot's `pushError`.
+each `auth` while push is off for the account (or pushes for nothing), and a refused `push_register`
+is the snapshot's `pushError`. A result's `state` and `reason` (§4.9.1, `pushStatusOf`) are its
+`pushStatus`, kept for the account and `url` (the same object while they hold), shown only to that
+account, and forgotten on signing out, on switching servers and on a refused `push_register`;
+`pushStatusNote` in `web-push.ts` words a failing or paused one for Preferences, and
+`webPushPreference` there builds what Preferences is given, showing it only while an account has the server's key.
 
 Edits, moves, and deletion use the same `message` request as creation, with an
 existing `message_id`, and resubmit every client field of the latest snapshot
@@ -481,7 +559,7 @@ remove someone else; an `unsupported` reply sets the snapshot's
 
 Every successful `auth` result is handled alike: its `you` becomes the
 connection's identity and a `token` in it replaces the saved one, whether it
-answers a guest sign-in, a token resume (rotation), a passkey, or an email or external sign-in.
+answers a guest sign-in, a token resume (rotation), a passkey (in this page or on the server's passkey page), or an email or external sign-in.
 A passkey ceremony is `usePasskey(action, name?)`, one per tap: `login` or
 `register` (§4.10), modal mediation only, on the connection to this server
 whether or not it is signed in. It is busy (`authBusy`, `passkeyBusy`) from
@@ -495,28 +573,29 @@ sign-in never runs one: where only a passkey brings a registered session back
 connection (`held`) and says how to sign in (`signInNeeded`), and the page's
 sign-in panel (`SignIn.svelte`, state machine in `$lib/ui/sign-in`) takes the
 user's tap from there.
-Email and external sign-in (§4.11) propose on a connection of their own,
+Email sign-in (§4.11) proposes on a connection of its own,
 since a proposal on a signed-in connection would add to its account, and a
-short code works only on the connection that proposed it: `requestEmailCode(email,
-url?)` and `proposeExternal(returnUrl, url?)` open a `SignInConnection`
+short code works only on the connection that proposed it, or with the
+proposal's `state` (§4.11.2): `requestEmailCode(email,
+url?)` opens a `SignInConnection`
 (`signin-connection.ts`) to that server that never signs in until approved,
-wait for its `server` frame, and propose (`auth` without `token`, with
-`email` or `return_url`). Each proposal carries a new random `state`,
+waits for its `server` frame, and proposes (`auth` without `token`, with
+`email`). Each proposal carries a new random `state`,
 remembered first in local storage (`proposals.ts`, for an hour) with its
 server and whether it signs in or adds, for the link that comes back with it,
-in this tab or another. An external proposal's `url` is opened only when it is
-`https`, or `http` on a loopback host (`signInPageUrl`); a `return_url` the
-server refuses (`invalid_params`, a rejected value) is dropped and the proposal
-sent again without it, so the page shows a code instead. Any other refusal,
+in this tab or another. A refusal,
 `denied` included, is shown as it is, not retried. A proposal that fails is
 forgotten from local storage, so failures don't push out a live one. The connection stays open
 for a code (pinging, and closed after `PROPOSAL_MS`) as the snapshot's
-`signInCode`, leaving this connection and its view untouched; with a return,
-it closes, since a link works on any connection. A newer proposal,
+`signInCode`, leaving this connection and its view untouched. A newer proposal,
 `cancelSignInCode()` and `stop()` close it, but the server keeps the proposal,
 and its link still works. `signInWithCode(code, name?, beforeSwitch?)`
-approves on it (`auth` with `token`, the proposal's scheme); a `denied` code
-leaves it open to try again. On success the client
+approves on it (`auth` with `token` and the proposal's `state`, in the
+proposal's scheme); a `denied` code leaves it open to try again. If that
+connection closed meanwhile (a drop, a server restart), the proposal stays
+until `PROPOSAL_MS` after it was made, and the code goes on a fresh
+connection to its server, where the `state` lets it work (§4.11.3); that
+connection is the proposal's from then on. On success the client
 adopts that connection as its own: `beforeSwitch` runs, it moves to that
 server if another (`switchServer`, as `setUrl` without connecting), closes its
 connection as `restart` would, attaches the socket (`Transport.adopt`, through
@@ -526,15 +605,30 @@ result. `signInWithLink(token, url?, { scheme?, state?, beforeSwitch? })` does
 the same with a link's token on a fresh connection, with the proposal's
 scheme or else one the server offers (approval takes either); a refused link
 changes nothing. Approval forgets the proposal's `state`. It is recorded as
-signed in with the proposal's scheme, or the only one the server offers, or
-else `link` (email or external, not known which), never a guess.
-`requestEmailCodeToAdd` and `proposeExternalToAdd(returnUrl?)` propose on the
+signed in with email (a `link` kept from before counts as email).
+External sign-in (§4.12) is OAuth 2.1's authorization code flow with PKCE,
+redeemed on the connection: `beginExternal(url?)` sends a begin (`auth` with
+`scheme: "external"` alone) on a `SignInConnection` that closes once answered,
+and resolves with `external.url` once it is an `https` page (or loopback
+`http`); `signInWithExternalCode(redeem, url?, { name?, beforeSwitch? })`
+sends `code`, `code_verifier`, `redirect_uri` and `client_id` on a fresh one
+and adopts it as `signInWithCode` does; `addExternalWithCode(redeem, account)`
+sends them on the signed-in connection, which adds the identity. A passkey
+begin whose result names the server's passkey page (`external`) and whose RP
+ID this page can't use (the check fails, the browser throws `SecurityError`,
+or there is no `public_key`) makes `usePasskey` throw `PasskeyPageNeeded`
+(`passkey-route.ts`); the page then runs the authorization flow
+(`$lib/ui/sign-in-page`) and `finishPasskeyWithCode(action, redeem, { server,
+account?, name? })` sends the `webauthn` finish step with the code on this
+connection, handled as a ceremony's finish (`passkeyFinished`). Without a page,
+`usePasskey` says the server's passkeys work only in its own apps and website.
+`requestEmailCodeToAdd` proposes on the
 signed-in connection, for its account; `addWithCode(code)` approves on that
 same connection (refused if it has reconnected since), and
 `addWithLink(token, state)` on any connection signed in to the account that
 proposed it; `addWithConfirmedLink(token)`, on this connection, for a link of
 no addition this browser proposed that the viewer said is one (the server
-refuses it unless this account proposed it). Their `{}` result adds the address or identity: another way back
+refuses it unless this account proposed it). Their result adds the address or identity: another way back
 in for a registered session, or, for a guest without a token, what makes it an
 account. How the kept
 session signed in (`webauthn`, `email`, `external`, `link`, `token`) is remembered beside its token
@@ -544,7 +638,9 @@ passkey accept a scheme listed in `auth` or `signup`, and adding an email or an 
 token resume need it in `auth`. The `server` frame ([PROTOCOL.md §3.1](https://github.com/shazow/apron/blob/main/PROTOCOL.md#31-server-frame))
 is kept on the snapshot's `server` as sent: `apron` (the version), `capabilities`,
 `agent` (the implementation, for debugging; the UI labels a server by its
-`title` or else its host, never by `agent`), `welcome`, `title`,
+`title` or else its host, never by `agent`), `welcome`, `labels` (each a
+string, cleaned to one line of plain text and cut to 64 characters by
+`parseLabels`, the only field not kept as sent), `title`,
 `description`, `avatar` (which `serverLook` reads, the avatar only where a
 user's would load), `signup`, `ping`, `push`, `status` and `ext`. A server is
 known by its address, `serverAddress` (RFC 3986 §6.2.2–6.2.3, without a

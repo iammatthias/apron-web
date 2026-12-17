@@ -50,8 +50,8 @@ npm run qa -- sheet .qa/sheet.json                        # curated before/after
 
 - `perf` loads each URL in a fresh, cache-disabled context at 4× CPU throttle (`--cpu`), strictly
   interleaved (AB, BA, AB…), and measures load (ready, FCP, LCP, CLS, script/layout/style time, long
-  tasks, heap) and each of the suite's `interactions` (frames, worst and p95 frame, jank, layout/style/
-  script time). It prints `median [min–max]` per URL and the Δ against the first, marked `~` when the
+  tasks, heap, the tab's memory) and each of the suite's `interactions` (frames, worst and p95 frame, jank,
+  layout/style/script time, the memory it leaves behind, the tab's memory after it; see "Memory" below). It prints `median [min–max]` per URL and the Δ against the first, marked `~` when the
   ranges overlap (noise), and writes all samples as JSON. Use several runs (5–7) and read the spread:
   the machine may be busy, and it warns when its load average is high. `--only load,type-composer` picks
   probes; `qa ab --perf` runs it on both builds and adds bundle sizes.
@@ -62,30 +62,55 @@ npm run qa -- sheet .qa/sheet.json                        # curated before/after
 - `startup` times how long the first messages take to show, in wall time, strictly interleaved between builds:
   `npm run qa -- startup --build .qa/base --build build`. By default a **repeat visit on a phone** (the service
   worker's cached app, 390×844, 4× CPU), as most visits to an installed app are; `--visit first` starts from an
-  empty cache, `--device desktop` loads a laptop's screen, `--net 4g|3g` throttles the network (the builds are served
-  brotli-compressed, though over HTTP/1.1, so first visits read slow), `--rtt 150` makes the in-memory server answer
+  empty cache, `--visit deploy` is a return after a deploy (the files a deploy renames, by `startup-budget`'s split,
+  come from the network; it needs builds made with this checkout's `vite.config.ts`: a copied build reads
+  its map from `<dir>.chunk-sources.json`, so copy `.svelte-kit/output/chunk-sources.json` there with it), `--device desktop` loads a
+  laptop's screen, `--net 4g|3g` throttles the network (the builds are served brotli-compressed, over HTTP/1.1 unless
+  `--http 2`; give `--http 1.1 --http 2` to compare both, each build over each), `--rtt 150` makes the in-memory server answer
   a round trip late (`PreviewKnobs.rttMs`) so waits on the server count, and `--busy` loads the busy account. Each
   `apron:*` startup mark (`src/lib/startup-marks.ts`: app, socket-open, signed-in, rooms, first-messages) is listed, so
-  a change shows where it moved the time. Timings are noisy: use 7+ runs and compare builds, not numbers.
+  a change shows where it moved the time. So are the load's `requests`, and the KB it took from the network
+  (`networkKB`) and from the service worker's cache (`cachedKB`), at each file's size as sent. Timings are noisy:
+  use 7+ runs and compare builds, not numbers.
 - `sheet` takes `{ "panels": [{ "title", "note", "before", "after", "box": [l, t, r, b], "scale" }] }`
   (paths relative to the spec; `before` optional) and renders it with real text, for a PR description.
 
 ## `qa budget`: the perf budget in CI
 
 Timings swing by tens of percent between runs and machines; counts don't. `qa budget` loads a preview build
-and runs every perf probe (3 runs, medians, under reduced motion so animations don't count per frame), then
-checks the counts against `scripts/qa/perf-budget.json`: layouts, style recalcs and JS function calls per
-probe; requests, startup JS, DOM nodes and heap per load; gzipped bundle sizes. CI runs it on every pull
-request (`perf-budget` in `.github/workflows/ci.yml`), split across three runners with `--shard 1/3` to
-`3/3`: each checks its share of the probes, and the first the bundle's size.
+and runs every perf probe (once, under reduced motion so animations don't count per frame; a probe over budget runs
+`--recheck` (2) more times and its medians decide; `--update` records medians of 3), then
+checks the counts against `scripts/qa/perf-budget.json`: layouts, style recalcs, JS function calls and the
+memory it leaves behind per probe; requests, startup JS, DOM nodes and heap per load; gzipped bundle sizes. CI runs it on every pull
+request (`perf-budget` in `.github/workflows/ci.yml`), on one runner. `--shard 1/3` to `3/3` splits it across
+machines if it grows: each checks its share of the probes, and the first the bundle's size.
 
 ```sh
 APRON_PREVIEW=1 npm run build && npm run qa -- budget         # check the build in build/
 npm run qa -- budget --update --changed                        # a cost that's meant, or a gain: record what moved
 npm run build && npm run qa -- startup-budget --build build    # the JS a production build loads to start (CI too)
+npm run qa -- startup-budget --update --changed                # record what moved, and new counts
 npm run qa -- budget --out .qa/counts.json                     # also write every run's counts
 npm run qa -- budget-diff .qa/counts.json ci-counts.json       # which counts match in every run on both
 ```
+
+`startup-budget` weighs a first visit and a return after a deploy separately. Chunk names carry a hash of
+their contents, and the service worker keeps every file of the deploys a visitor has had, so a returning
+visitor fetches only the files whose names changed. A file keeps its name across deploys when it holds only
+dependencies (the build writes which chunks hold the app's own code to `.svelte-kit/output/chunk-sources.json`),
+doesn't carry the deploy's version (SvelteKit's runtime does), and names no file that changes. The app's own
+files that stand in for part of a dependency (markdown-it's, in `vite.config.ts`'s `STAND_INS`) count as the
+dependency. markdown-it and DOMPurify get a chunk of their own, so they stay cached. This is the best case, a
+deploy that changes only the app's own code: Svelte's chunk holds only the parts of Svelte the app uses, so a
+deploy whose code starts using another renames it, and every chunk that imports it (nearly all the startup JS,
+markdown-it's too, which imports the bundler's helpers from it). Its counts:
+
+| count | what it is |
+| --- | --- |
+| `startupFiles`, `startupJsKB`, `startupJsBrotliKB` | the JS a first visit loads to start: files, raw, brotli |
+| `startupAppJsBrotliKB` | the part of that a returning visitor fetches again on the first load after a deploy |
+| `jsBrotliKB` | all of the build's JS, which the service worker downloads in the background on a first visit |
+| `appJsBrotliKB` | the part of that it downloads again after each deploy |
 
 When it fails, the table names the probe and count. Find the cause with `qa perf` and `qa prof` against
 `main`, or `qa ab --base main --perf`. If the cost is the price of a feature, `--update` and commit the
@@ -103,7 +128,8 @@ The counts hold on any machine, fast or slow, busy or idle, because nothing in t
   window, in all and by chunk (`--out` lists the chunks).
 - **Slack.** An interaction's layouts and style recalcs may go 1 over its baseline. The load's may go a few
   over, since the browser still draws its frames in real time. Calls may go 0.5% over, for mouse moves
-  Playwright sends in real time. Bytes 1%.
+  Playwright sends in real time. Bytes 1%. An interaction's heap growth may go 64 KB or 10% over, its nodes 2 or
+  1%, its listeners 1.
 - **One Chromium.** A different version counts differently (one to the next moves style recalcs by a few per
   probe), so the baseline records its Chromium and the check refuses another: run it in the build
   playwright-core installs. After upgrading Playwright, record a new baseline with `--update`.
@@ -111,6 +137,40 @@ The counts hold on any machine, fast or slow, busy or idle, because nothing in t
 Across an Intel machine and three CI runners with different AMD CPUs, 38 of 42 counts were the same in every
 run, against 21 of 42 when the windows were real time. Under full CPU load on every core, every interaction's
 counts matched the baseline exactly.
+
+### Memory
+
+Each count is read after a full garbage collection, so it is what the page holds, not garbage waiting to go.
+
+| count | where | what it is |
+| --- | --- | --- |
+| `heapMB` | load, budget | the JS heap the page holds once loaded |
+| `domNodes` | load, budget | elements in the page once loaded |
+| `heapGrowthKB` | interaction, budget | what the interaction left in the JS heap, from just before it to after its `settle` |
+| `nodeGrowth` | interaction, budget | DOM nodes it left, in the page or detached and only held by JS |
+| `listenerGrowth` | interaction, budget | event listeners it left |
+| `tabMB` | both, `qa perf` and `qa ab --perf` only | the tab's memory: its renderer's private footprint, as Chrome's task manager shows it |
+
+An interaction that adds to the page (sending messages, opening preferences) grows them by what it adds. One that
+replaces a view with another (switching rooms, opening a thread) changes them by the new view's size less the old
+one's, so a saving in the old view would read as growth: such a probe sets `growth: false` and isn't budgeted on
+them. A leak is growth that repeats: a view
+still held after it closes, a listener never removed, a cache with no bound. `switch-room-repeat-busy` looks for
+it: one round trip between two rooms to load both, then five more, measured. Nodes and listeners don't grow. The
+heap grows by about 100 KB a round over those five, and about 16 KB a round after them, which a heap snapshot puts on the
+browser's side (V8 optimizing the code, and the performance timeline's entries for each route change and paint),
+not the app's; the fake clock makes it the same each run. A leak shows over that: a room view held on each switch
+adds thousands of nodes, and the heap's slack (64 KB) lets through less than 13 KB a round. When a probe's growth is over
+budget, compare heap snapshots (DevTools' Memory panel, or `HeapProfiler.takeHeapSnapshot`) taken after a few
+rounds and after many more, grouped by constructor.
+
+The budget counts JS calls with V8's precise coverage, which changes how V8 compiles the code, so its heap counts
+differ from `qa perf`'s unless that runs with `--calls` too. On the budget's fake clock the heap's counts hold within
+about 1 KB between runs, the repeat probe's too (in
+`qa perf`'s real time, within a few tens of KB); nodes and listeners don't move. `tabMB` takes in what the JS
+heap leaves out (the DOM, layout and style data, decoded images, canvases, compiled code), but moves by a percent or two between runs as the process
+returns freed memory to the system or doesn't yet, so it is only compared between builds (`qa perf`, `qa ab
+--perf`), not budgeted. The service worker runs in another process and isn't counted.
 
 
 Shot ids are `<scene>--<viewport>--<theme>.png` (extra shots add `--<suffix>`); `--filter` keeps the ids
@@ -149,8 +209,9 @@ Scenes can also set `viewports` / `themes` (subsets), `context(context, t)` (bef
 `rewriteBundle` to change the seed data; the scene fails if a rewrite stops matching), `extra(page, t)`
 (after the shot; `await t.shot('suffix')` takes more) and `timeout`. Suite-level options: `timeout`
 (default 5000 ms), `settle` (wait after load, 500 ms), `path` (`/__preview`), `beforeShot(page, t)`,
-`extra`, `contextOptions`, and `interactions` (perf probes: `{ name, viewport?, setup?(page),
-action(page), settle? }`; see `main.js`).
+`extra`, `contextOptions`, and `interactions` (perf probes: `{ name, viewport?, setup?(page, { wait }),
+action(page, { wait }), settle?, growth?, cost? }`, where `wait(ms)` lets the page's time pass on either clock; see
+`main.js` and `runPerf` in `lib/perf.js`).
 
 Use the helpers in `lib/helpers.js` rather than raw clicks: `press` taps on touch viewports and clicks
 elsewhere, `send` presses Send (Enter inserts a newline on phones), `roomsPane`, `openRoom`,
@@ -162,8 +223,8 @@ on touch. `t` carries `viewport`, `theme`, `touch` and `narrow`. Check a new sui
 
 `e2e/` holds Playwright tests (`@playwright/test`, in the same Chromium as the QA scripts) for what only a
 real browser shows: contenteditable keys, layout geometry, history, focus and accessibility. They run
-against the built `/__preview`, so they need no backend either. Like the rest of `scripts/qa`, they run
-locally, not in CI.
+against the built `/__preview`, so they need no backend either. CI runs the short run (`npm run e2e:short`)
+on each pull request; the full run is for before merging.
 
 ```sh
 npm run e2e                                    # build, serve build/, run everything (before merging)
@@ -175,10 +236,13 @@ npx playwright show-report .qa/e2e/report                    # after a run: trac
 ```
 
 `E2E_BUILD=<dir>` serves another build (a snapshot, a mutant); `E2E_URL=<url>` uses one already served.
-`npm run e2e:short` (`E2E_TIER=short`) leaves out the interop contract, the files `FULL_ONLY` in
-`e2e/playwright.config.ts` names, and tests tagged `@full`. Tag a test or `describe` `{ tag: '@full' }` when it is
+`npm run e2e:short` (`E2E_TIER=short`) leaves out the interop contract's check (its scenes still run, for the flows
+they assert on), the files `FULL_ONLY` in `e2e/playwright.config.ts` names, and tests tagged `@full`. Tag a test or `describe` `{ tag: '@full' }` when it is
 slow for what it adds between iterations: many viewports, axe, or real timers.
 Results, traces and the report go to `.qa/e2e/`. There are no retries: a test that fails once is a finding.
+A failed test's trace keeps its actions, console and network, with a screenshot and the page's ARIA snapshot; CI's
+also keeps DOM snapshots and a screencast. To chase a flake, run its test with them and many times over:
+`E2E_TRACE=full npx playwright test -c e2e/playwright.config.ts e2e/<spec>.spec.ts:<line> --repeat-each 30`.
 
 | Spec | Checks |
 |---|---|
@@ -190,7 +254,7 @@ Results, traces and the report go to `.qa/e2e/`. There are no retries: a test th
 | `private-rooms.spec.ts` | Message on a profile card starts a private room (`room_set` with `private: true`, then `room_join` for them) that opens under Private, and opens it again rather than another; the + beside Private picks people (Enter, Backspace), names the room and adds each in turn, counting against `private_rooms`; a room someone else added you to shows its banner until put away; a guest starts none. |
 | `a11y.spec.ts` | axe-core on connect, room, preferences and thread, desktop and phone: no serious or critical violation beyond `e2e/a11y-baseline.json` (per rule, by count). After fixing some, `E2E_UPDATE_A11Y=1 npm run e2e -- a11y` lowers the baseline; commit it. |
 | `status.spec.ts` | `seen` (§4.5.2): an offline member's profile card says "Last seen 2h ago" (`profile-seen`, a `<time>` with the exact time as its tooltip) and their row's tooltip says so, from the scripted server's listing; nothing for someone online or for you; live, it goes when they come back online and comes back new when they go again. |
-| `extensions.spec.ts` | The server's `title`, `description` and `avatar` beside its address on the connect screen, in Recent (one entry per normalized address, entries saved under another spelling folded in) and the sidebar's head; `ext:permissions` as an object (`write: false` for a guest and an account, `add_members` only in private rooms without it, the old list ignored); `ext:settings` without `guest_posting` or `add_members`; `ext:emoji` keys as images in text (static copies under reduced motion, never in code), in reactions, in the picker (not `hidden` ones) and the `:shortcode` list; unknown keys as placeholders that toggle the key; ❤ and ❤️ as one chip; bidi overrides dropped and names isolated. |
+| `extensions.spec.ts` | The server's `title`, `description` and `avatar` beside its address on the connect screen, in Recent (one entry per normalized address, entries saved under another spelling folded in) and the sidebar's head; `ext:permissions` as an object (`write: false` for a guest and an account, `add_members` only in private rooms without it, the old list ignored); `ext:settings` without `guest_posting` or `add_members`; `ext:emoji` keys as images in text (static copies under reduced motion, never in code), in reactions, in the picker (not `hidden` ones) and the `:shortcode` list; unknown keys as placeholders that toggle the key; ❤ and ❤️ as one chip; bidi overrides dropped and names isolated; `ext:command_list` asked for on connecting to an account with nothing kept (a guest's as its first command starts), its commands offered with apron-web's own as `/` is typed (a command's forms after its first word, Tab and Enter taking one, Enter running one named in full; `/server ` listing the command and its forms, and the entry of the one named staying shown while its arguments are typed, Enter sending it), Browse all commands and `/help` (asking for it again, sending nothing) opening the command reference, a heading per `group` in order and each command's code, description and Required label, a command pressed (or used from the keyboard) putting `/name ` in the composer, a server's `/kick` listed in its group and sent as a command while apron-web's is crossed out, "In this room" on a command that uses the room and one that requires it sent with it, `/help` sent to the server while no list is known, and nothing offered or asked without it. |
 | `connect.spec.ts` | The sidebar's head: the server's avatar (or initials) and title over its host, the host alone without a title, a long title cut short with an ellipsis, its address the tooltip, and nothing to press; the profile's **Connect to a server…** opens the connect screen for a guest and an account, from the keyboard, and on a phone beside the head's › back. |
 | `contract-scenes.spec.ts`, `contract.spec.ts` | The interop contract, below. |
 

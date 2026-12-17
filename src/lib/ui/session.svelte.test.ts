@@ -77,7 +77,7 @@ describe('SessionView, primed with a view kept on this device', () => {
 	});
 
 	it('stands in with its server frame until the server sends its own, which then stands in through a reconnect', () => {
-		const frame = (agent: string) => ({ apron: 10, agent, auth: ['token'], capabilities: ['ext:media'] });
+		const frame = (agent: string) => ({ apron: 11, agent, auth: ['token'], capabilities: ['ext:media'] });
 		const session = new SessionView();
 		const chat = client();
 		session.prime({ ...kept, server: frame('kept') });
@@ -181,7 +181,7 @@ describe('SessionView.starting', () => {
 });
 
 describe('SessionView through a reconnect', () => {
-	const server = { apron: 10, auth: ['token'], capabilities: ['history', 'rooms', 'status', 'embed:upload'] };
+	const server = { apron: 11, auth: ['token'], capabilities: ['history', 'rooms', 'status', 'embed:upload'] };
 	const live = (fields: Partial<ClientSnapshot> = {}) => ready({ server, capabilities: capabilitiesOf(server), rooms: [room('general', ['1'])], activeRoom: 'general', passkeySession: true, signedInWith: 'token', signInMethods: ['token'], ...fields });
 	const dropped = (at: number, fields: Partial<ClientSnapshot> = {}): ClientSnapshot => ({ ...blankSnapshot(), status: 'reconnecting', disconnectedAt: at, ...fields });
 
@@ -225,7 +225,7 @@ describe('SessionView through a reconnect', () => {
 		session.dispose();
 	});
 
-	it('keeps what it showed of the session while reconnecting quietly, not once it needs someone', () => {
+	it('keeps what it showed of the session while reconnecting, stalled too, as offline', () => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });
 		const session = new SessionView();
@@ -239,12 +239,17 @@ describe('SessionView through a reconnect', () => {
 		expect(session.capabilities['embed:upload']).toBe(true);
 		expect(session.passkeySession).toBe(true);
 		expect(session.signInMethods).toEqual(['token']);
-		// Stalled: it says so, and stops pretending.
+		// Stalled: it says so, and keeps all the rest, so what this device keeps for the account still reads.
 		vi.advanceTimersByTime(10_000);
 		flushSync();
 		expect(session.stalled).toBe(true);
-		expect(session.steady).toBe(false);
-		expect(session.passkeySession).toBe(false);
+		expect(session.reconnectNeedsAttention).toBe(true);
+		expect(session.steady).toBe(true);
+		expect(session.passkeySession).toBe(true);
+		expect(session.signInMethods).toEqual(['token']);
+		expect(session.capabilities.status).toBe(true);
+		// Nothing that needs the server there and then is offered: it's read locally by now.
+		expect(session.reachable).toBe(false);
 		session.dispose();
 	});
 
@@ -260,8 +265,99 @@ describe('SessionView through a reconnect', () => {
 	});
 });
 
+describe('SessionView with no network', () => {
+	const server = { apron: 11, auth: ['token'], capabilities: ['history', 'rooms', 'status'] };
+	const live = () => ready({ server, capabilities: capabilitiesOf(server), rooms: [room('general', ['1'])], activeRoom: 'general', signedInWith: 'token', signInMethods: ['token'] });
+	const dropped = (at: number): ClientSnapshot => ({ ...blankSnapshot(), you: { user_id: 'ada' }, status: 'reconnecting', disconnectedAt: at, retryingSince: at });
+
+	it('says it’s offline, past the quiet moments, and never that the way back needs you', () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const session = new SessionView();
+		session.apply(live(), client());
+		session.setNetwork(true);
+		// Connected still: the network going says nothing until the connection goes with it.
+		expect(session.offline).toBe(false);
+		session.apply(dropped(Date.now()), client());
+		expect([session.offline, session.offlineShown, session.away]).toEqual([true, false, true]);
+		vi.advanceTimersByTime(60_000);
+		session.apply(dropped(Date.now() - 60_000), client());
+		expect(session.offlineShown).toBe(true);
+		expect(session.stalled).toBe(true);
+		expect(session.reconnectNeedsAttention).toBe(false);
+		session.dispose();
+	});
+
+	it('counts the way back from the network’s return: quiet at first, stalled only after the full window', () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const session = new SessionView();
+		session.apply(live(), client());
+		session.setNetwork(true);
+		const at = Date.now();
+		session.apply(dropped(at), client());
+		vi.advanceTimersByTime(60_000);
+		session.setNetwork(false);
+		expect(session.offline).toBe(false);
+		expect(session.reconnectQuiet).toBe(true);
+		expect(session.stalled).toBe(false);
+		expect(session.reconnectNeedsAttention).toBe(false);
+		vi.advanceTimersByTime(RECONNECT_QUIET_MS);
+		expect(session.reconnectQuiet).toBe(false);
+		vi.advanceTimersByTime(10_000);
+		expect(session.stalled).toBe(true);
+		session.dispose();
+	});
+
+	it('reads what this device holds once a way back outlasts its first moments, the browser online or not', () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const session = new SessionView();
+		session.apply(live(), client());
+		expect(session.readingLocally).toBe(false);
+		// A bad connection: the browser says it's online, but the way back takes a while.
+		expect(session.reachable).toBe(true);
+		session.apply(dropped(Date.now()), client());
+		expect([session.offline, session.readingLocally]).toEqual([false, false]);
+		// Expected back in a moment: what needs the server can still be asked, and waits that moment.
+		expect(session.reachable).toBe(true);
+		vi.advanceTimersByTime(RECONNECT_QUIET_MS);
+		expect([session.offline, session.readingLocally]).toEqual([false, true]);
+		expect(session.reachable).toBe(false);
+		// Back: it reads the server's again.
+		session.apply(live(), client());
+		expect(session.readingLocally).toBe(false);
+		// Offline, at once.
+		session.setNetwork(true);
+		session.apply(dropped(Date.now()), client());
+		expect([session.offline, session.readingLocally]).toEqual([true, true]);
+		expect(session.reachable).toBe(false);
+		session.dispose();
+	});
+
+	it('is not reading locally once disconnected on purpose', () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const session = new SessionView();
+		session.apply(live(), client());
+		session.apply({ ...blankSnapshot(), status: 'offline' }, client());
+		vi.advanceTimersByTime(RECONNECT_QUIET_MS);
+		expect(session.readingLocally).toBe(false);
+		session.dispose();
+	});
+
+	it('is not offline once disconnected on purpose', () => {
+		const session = new SessionView();
+		session.apply(live(), client());
+		session.setNetwork(true);
+		session.apply({ ...blankSnapshot(), status: 'offline' }, client());
+		expect([session.offline, session.away]).toEqual([false, false]);
+		session.dispose();
+	});
+});
+
 describe('SessionView after a reconnect', () => {
-	const server = { apron: 10, auth: ['token'], capabilities: ['history', 'rooms'] };
+	const server = { apron: 11, auth: ['token'], capabilities: ['history', 'rooms'] };
 	const live = (fields: Partial<ClientSnapshot> = {}) => ready({ server, capabilities: capabilitiesOf(server), rooms: [room('general', ['1'])], activeRoom: 'general', ...fields });
 	const dropped = (at: number, fields: Partial<ClientSnapshot> = {}): ClientSnapshot => ({ ...blankSnapshot(), status: 'reconnecting', disconnectedAt: at, retryingSince: at, ...fields });
 
@@ -273,6 +369,33 @@ describe('SessionView after a reconnect', () => {
 		expect(session.steady).toBe(true);
 		expect(session.readOnly).toBe(true);
 		session.dispose();
+	});
+
+	it('keeps a guest who only reads reading through a reconnect that errs or stalls, not once signed out', () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const writer = new SessionView();
+		const reader = new SessionView();
+		writer.apply(live(), client());
+		reader.apply(live({ readOnly: true }), client());
+		// An error the way back met: it needs someone at once, with no quiet moment.
+		writer.apply(dropped(Date.now(), { error: 'auth request timed out' }), client());
+		reader.apply(dropped(Date.now(), { error: 'auth request timed out' }), client());
+		flushSync();
+		expect(reader.reconnectNeedsAttention).toBe(true);
+		expect(reader.readOnly).toBe(true);
+		expect(writer.readOnly).toBe(false);
+		reader.apply(dropped(Date.now()), client());
+		vi.advanceTimersByTime(10_000);
+		flushSync();
+		expect(reader.stalled).toBe(true);
+		expect(reader.readOnly).toBe(true);
+		// Signed out: nothing is kept.
+		reader.apply(dropped(Date.now(), { held: true }), client());
+		flushSync();
+		expect(reader.readOnly).toBe(false);
+		writer.dispose();
+		reader.dispose();
 	});
 
 	it('keeps nothing of the last account through a restart, such as signing out', () => {

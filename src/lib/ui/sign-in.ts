@@ -1,4 +1,6 @@
 import type { ServerParams } from '$lib/protocol/types';
+import { MAX_LABEL_CHARS } from '$lib/protocol/client-views';
+import { cleanPlainText } from '$lib/protocol/plain-text';
 
 /**
  * The sign-in panel's state machine (`SignIn.svelte`), kept free of the
@@ -16,9 +18,8 @@ import type { ServerParams } from '$lib/protocol/types';
  *   and where the browser won't show its sheet that long after the tap, the
  *   panel is `ready` for a second one.
  * - `email-send` / `email-code`: ask for an emailed code, then sign in with it.
- * - `external-start` / `external-code`: open the server's sign-in page,
- *   which brings the viewer back signed in or, where the server won't
- *   return here, shows a code to sign in with.
+ * - `external-start`: open the server's sign-in page (§4.12), in a window
+ *   or in place of this one, which sends the viewer back here signed in.
  * - `token`: sign in with a pasted token.
  * - `done`, `sign-out`: leave the panel, or leave the registered session.
  *
@@ -39,6 +40,8 @@ export interface ConnectStep {
 	server?: ServerParams;
 	address: string;
 	onchange?: () => void;
+	/** Signed in to this server on this device before: its welcome can start folded. */
+	returning?: boolean;
 }
 
 /** On Passkey: sign in to an account with a saved passkey, or create one with a new passkey. */
@@ -55,7 +58,6 @@ export type SignInAction =
 	| 'email-send'
 	| 'email-code'
 	| 'external-start'
-	| 'external-code'
 	| 'token';
 
 /**
@@ -87,7 +89,7 @@ export interface SignInInput {
 	pending: boolean;
 	/** A ceremony, a code, a sign-in page, or a token is under way. */
 	busy: boolean;
-	/** A code was asked for (emailed, or shown by the sign-in page) and the code field shows. */
+	/** An emailed code was asked for, and the code field shows. */
 	codeSent: boolean;
 }
 
@@ -152,7 +154,6 @@ const LABELS: Record<SignInAction, string> = {
 	'email-send': 'Email me a code',
 	'email-code': 'Sign in',
 	'external-start': 'Continue to sign-in page',
-	'external-code': 'Sign in',
 	token: 'Sign in'
 };
 
@@ -172,6 +173,79 @@ export const UNUSABLE_VIEW: SignInView = { phase: 'idle', primary: { action: 'ch
 /** Every scheme this client can drive, in the order a server's own order doesn't decide. */
 export const KNOWN_SCHEMES: readonly Scheme[] = ['guest', 'webauthn', 'email', 'external', 'token'];
 
+/** This client's own name for each scheme, as one choice among others: `external` goes by the server's host (`schemeName`). */
+const OWN_NAMES: Record<string, string> = { guest: 'Guest', webauthn: 'Passkey', email: 'Email', token: 'Token' };
+
+/**
+ * What a scheme is called where the user picks one: the server's label for
+ * it (§3.2, `parseLabels`), else this client's own name. `external` without
+ * a label goes by `host`, the server whose sign-in page it opens, since
+ * "External" says nothing about where the user goes; without a host, it is
+ * "External sign-in". An unknown scheme without a label goes by its name as sent.
+ */
+export function schemeName(scheme: string, labels: Readonly<Record<string, string>> | undefined, host?: string): string {
+	if (labels && Object.hasOwn(labels, scheme)) return labels[scheme];
+	if (scheme === 'external') return host || 'External sign-in';
+	return Object.hasOwn(OWN_NAMES, scheme) ? OWN_NAMES[scheme] : scheme;
+}
+
+/** One way a server's external sign-in goes (`ext:auth_external`): `id` for the begin's `prefer`, `label` to show. */
+export interface ExternalOption {
+	id: string;
+	label: string;
+}
+
+/** The prefix of an `ext:auth_external` option's entry among the schemes the form offers: `external:<id>`. */
+export const EXTERNAL_OPTION_PREFIX = 'external:';
+
+/** The most `ext:auth_external` ways shown: a server's list past it is cut, as a form of choices can't take hundreds. */
+export const MAX_EXTERNAL_OPTIONS = 16;
+
+/**
+ * The ways a server's `external` goes (`ext:auth_external`), in its order,
+ * where it advertises the extension and lists two or more, at most
+ * `MAX_EXTERNAL_OPTIONS` of them (the rest left out): each with an id
+ * (a string of at most 64 bytes, the first of a repeated one kept) and a
+ * label, plain text on one line, cut as scheme labels are. Undefined where
+ * fewer than two are left: the one `external` choice stands.
+ */
+export function externalOptions(server: Pick<ServerParams, 'capabilities' | 'ext'> | undefined): ExternalOption[] | undefined {
+	if (!server?.capabilities?.includes('ext:auth_external')) return undefined;
+	const listed = (server.ext?.auth_external as { options?: unknown } | undefined)?.options;
+	if (!Array.isArray(listed)) return undefined;
+	const options: ExternalOption[] = [];
+	for (const option of listed) {
+		if (options.length === MAX_EXTERNAL_OPTIONS) break;
+		if (!option || typeof option !== 'object') continue;
+		const { id, label } = option as { id?: unknown; label?: unknown };
+		if (typeof id !== 'string' || !id || new TextEncoder().encode(id).length > 64 || options.some((kept) => kept.id === id)) continue;
+		const clean = typeof label === 'string' ? cleanPlainText(label.replace(/\s+/g, ' '), MAX_LABEL_CHARS) : '';
+		if (clean) options.push({ id, label: clean });
+	}
+	return options.length > 1 ? options : undefined;
+}
+
+/**
+ * The choices the form shows for `schemes` (`usableSchemes`): `external`
+ * as one entry per option (`external:<id>`) where the server lists them,
+ * leaving out an option named as another choice already is, such as a
+ * "Passkey" beside this client's own passkey sign-in, since two choices of
+ * one name can't be told apart; `names` gets each option's label.
+ */
+export function expandExternal(schemes: readonly string[], names: Readonly<Record<string, string>>, options: readonly ExternalOption[] | undefined): { schemes: string[]; names: Record<string, string> } {
+	if (!options || !schemes.includes('external')) return { schemes: [...schemes], names: { ...names } };
+	const taken = new Set(schemes.filter((scheme) => scheme !== 'external').map((scheme) => (names[scheme] ?? scheme).toLowerCase()));
+	const shown = options.filter((option) => !taken.has(option.label.toLowerCase()));
+	if (!shown.length) return { schemes: [...schemes], names: { ...names } };
+	const expanded = schemes.flatMap((scheme) => (scheme === 'external' ? shown.map((option) => `${EXTERNAL_OPTION_PREFIX}${option.id}`) : [scheme]));
+	return { schemes: expanded, names: { ...names, ...Object.fromEntries(shown.map((option) => [`${EXTERNAL_OPTION_PREFIX}${option.id}`, option.label])) } };
+}
+
+/** `schemeName` for each of `schemes`, as SignInForm takes them. */
+export function schemeNames(schemes: readonly string[], labels: Readonly<Record<string, string>> | undefined, host?: string): Record<string, string> {
+	return Object.fromEntries(schemes.map((scheme) => [scheme, schemeName(scheme, labels, host)]));
+}
+
 /**
  * Of the schemes a server offers (`offeredSchemes`: `auth`, then the rest of
  * `signup`, in its order), the ones this client can drive here: passkeys
@@ -182,16 +256,32 @@ export function usableSchemes(offered: readonly string[], passkeyUnavailable?: s
 }
 
 /**
- * Why there is no way in to a server (`usableSchemes` came out empty),
- * naming it (`name`) and what it asks for, rather than drawing a control
- * that can't work.
+ * The way a guest asked to sign in (the read-only bar's or the profile's
+ * Sign in) is shown first: a passkey where it signs in and there are guests
+ * to start its ceremony from, or email doesn't sign in; else email; then the
+ * server's page (`external`). Only one this browser can use (`usableSchemes`);
+ * none, and there is no way in here to offer (a token is one you're given).
  */
-export function unusableMessage(name: string, offered: readonly string[], passkeyUnavailable?: string): string {
+export function signInScheme(server: Pick<ServerParams, 'auth' | 'signup'> | undefined, passkeyUnavailable?: string): Scheme | undefined {
+	const offered = server?.auth ?? [];
+	const any = [...offered, ...(server?.signup ?? [])];
+	const passkeyFirst = offered.includes('webauthn') ? offered.includes('guest') || !offered.includes('email') : !any.includes('email');
+	const usable = usableSchemes(any, passkeyUnavailable);
+	const order: Scheme[] = passkeyFirst ? ['webauthn', 'email', 'external'] : ['email', 'webauthn', 'external'];
+	return order.find((scheme) => usable.includes(scheme));
+}
+
+/**
+ * Why there is no way in to a server (`usableSchemes` came out empty),
+ * naming it (`name`) and what it asks for, each by its label where the
+ * server gives one (§3.2), rather than drawing a control that can't work.
+ */
+export function unusableMessage(name: string, offered: readonly string[], passkeyUnavailable?: string, labels?: Readonly<Record<string, string>>): string {
 	if (passkeyUnavailable && offered.includes('webauthn') && usableSchemes(offered).every((candidate) => candidate === 'webauthn')) {
 		return `${name} signs in only with a passkey, and this browser can’t use one here. ${passkeyUnavailable}`;
 	}
 	const unknown = offered.filter((candidate) => !(KNOWN_SCHEMES as readonly string[]).includes(candidate));
-	return `${name} signs in with ${listed(unknown.length ? unknown : offered)}, which this app doesn’t support.`;
+	return `${name} signs in with ${listed((unknown.length ? unknown : offered).map((scheme) => schemeName(scheme, labels)))}, which this app doesn’t support.`;
 }
 
 function listed(names: readonly string[]): string {
@@ -241,10 +331,11 @@ export function readsOnly(server: ServerParams | undefined): boolean {
 
 /**
  * What to say about a server speaking another version of the protocol
- * (`apron`, §3.1): some features may not work, and the client carries on.
+ * (`apron`, §3.1) than `oldest` to `ours`, the versions this client speaks:
+ * some features may not work, and the client carries on.
  */
-export function versionWarning(apron: number, ours: number): { title: string; text: string } | undefined {
-	if (apron === ours) return undefined;
+export function versionWarning(apron: number, ours: number, oldest = ours): { title: string; text: string } | undefined {
+	if (apron >= oldest && apron <= ours) return undefined;
 	return {
 		title: apron > ours ? 'Newer protocol.' : 'Older protocol.',
 		text: `This server speaks Apron v${apron} and this app speaks v${ours}, so some features may not work.`
@@ -259,7 +350,7 @@ function primaryAction(input: SignInInput): Exclude<SignInAction, 'continue' | '
 		case 'email':
 			return input.codeSent ? 'email-code' : 'email-send';
 		case 'external':
-			return input.codeSent ? 'external-code' : 'external-start';
+			return 'external-start';
 		case 'webauthn':
 			if (here && input.registered) return 'done';
 			return passkeyMode(input.use, input.passkey) === 'login' ? 'passkey-login' : 'passkey-register';
@@ -276,10 +367,31 @@ function primaryAction(input: SignInInput): Exclude<SignInAction, 'continue' | '
  */
 export const CANCELLED_TRY_CREATE = 'Cancelled. No passkey for this server? Choose Create account.';
 
-/** What the panel says about the chosen scheme. `host` names the server in the form, shown as code (`…`). */
-export function signInHint(input: Pick<SignInInput, 'scheme' | 'use' | 'registered' | 'passkey'> & { phase: SignInPhase; here: boolean; guest: boolean; guestReadOnly: boolean; host?: string }): string {
+/**
+ * A sign-in that used no passkey here, on a server that offered its sign-in
+ * page at `host` (`PasskeyPageOffered`): said as a hint while the submit
+ * becomes "Continue on <host> ↗", since the page may find one this page can't.
+ * The browser doesn't say whether it found none or the viewer closed it, so
+ * the hint claims neither.
+ */
+/** A server's refusal of the passkey a sign-in here gave, in its words, then the page at `host` (`PasskeyPageOffered`). */
+export function refusedTryOn(message: string, host: string): string {
+	const said = message.trim().replace(/[.!?]?$/, (end) => end || '.');
+	return `${said} Try on \`${host}\`?`;
+}
+
+export function tryPasskeyOn(host: string, action: 'login' | 'register' = 'login'): string {
+	return action === 'login' ? `Didn’t find your passkey? Try on \`${host}\`` : `Couldn’t save a passkey here? Try on \`${host}\``;
+}
+
+/**
+ * What the panel says about the chosen scheme. `host` names the server in the form, shown as code (`…`), and
+ * `guestName` the Guest choice as the panel shows it (`schemeName`), which may be the server's label.
+ */
+export function signInHint(input: Pick<SignInInput, 'scheme' | 'use' | 'registered' | 'passkey'> & { phase: SignInPhase; here: boolean; guest: boolean; guestReadOnly: boolean; host?: string; guestName?: string }): string {
 	if (input.scheme === 'webauthn') {
-		if (input.here && input.registered) return 'Signed in. Choose Guest to sign out.';
+		// A label is text: a backtick in it mustn't start code.
+		if (input.here && input.registered) return `Signed in. Choose ${(input.guestName ?? 'Guest').replaceAll('`', '')} to sign out.`;
 		const asGuest = input.phase === 'ready' && input.guest;
 		if (passkeyMode(input.use, input.passkey) === 'register') {
 			if (asGuest) return 'Connected as a guest. Creating an account keeps this identity and saves a new passkey for it on this device.';
@@ -295,12 +407,10 @@ export function signInHint(input: Pick<SignInInput, 'scheme' | 'use' | 'register
 		if (input.use.signUp && !input.use.signIn) return 'Creates an account with a code sent to your email address.';
 		return 'We email you a code to sign in with; the link in the email signs you in too.';
 	}
-	if (input.scheme === 'external') {
-		const does = input.use.signIn && !input.use.signUp ? 'Signs in to an account you have' : input.use.signUp && !input.use.signIn ? 'Creates an account' : 'Signs in';
-		return `${does} on the server’s own sign-in page (such as single sign-on), which then brings you back here.`;
-	}
+	// The way chosen, and whether it signs in or makes an account, are the server's page's to say.
+	if (input.scheme === 'external') return 'Continue on the server’s sign-in page, then you’ll be redirected back here.';
 	if (input.scheme === 'token') return 'Signs in with a token the server gave you. If it’s an invite, add your name for the account it creates.';
-	return input.guestReadOnly ? 'No token needed, but guests only read here: sign in with a passkey to post.' : 'No token needed; the server picks a guest identity.';
+	return input.guestReadOnly ? 'Guests can only read. Sign in or register to post.' : 'No token needed; the server picks a guest identity.';
 }
 
 /**
